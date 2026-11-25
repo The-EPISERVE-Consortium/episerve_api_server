@@ -50,3 +50,19 @@ def test_the_provenance_names_each_source_file_at_the_pinned_commit(monkeypatch)
     ]
     assert document["profile"]["episerveBenchmark"]["source_qids"] == ["Q1", "Q2"]
     assert document["profile"]["episerveBenchmark"]["data_commit"] == commit
+
+
+def test_the_description_follows_the_fdo_spec_of_episerve_specs(monkeypatch):
+    # The sync flow, the DOIP server and the lineage view read this record; the spec is their shared definition.
+    from episerve_specs import validate
+
+    monkeypatch.setattr(fdo.settings, "doip_url", "https://doip.episerve.zib.de")
+    bench = Benchmark("Q1", "v", "datum", date(2026, 4, 1), date(2026, 9, 30), data_commit="c" * 40)
+    files = {"input": {"component": "input.parquet", "sha256": "a" * 64, "rows": 10, "columns": ["datum", "v"]},
+             "reference": {"component": "reference.parquet", "sha256": "b" * 64, "rows": 2, "columns": ["datum", "v"]}}
+    sources = [{"role": "target", "qid": "Q1", "component": "cases.parquet"}]
+    document = json.loads(fdo.build_fdo(
+        qid="Q1791234567890", benchmark_id=3, benchmark_name="Flu", files=files, benchmark=bench,
+        source_qids=["Q1"], description="d", sources=sources))
+    result = validate(document, spec="fdo")
+    assert result.valid and not result.warnings, [str(i) for i in result.issues]
