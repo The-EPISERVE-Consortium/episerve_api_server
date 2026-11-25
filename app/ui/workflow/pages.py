@@ -3,12 +3,14 @@
 import logging
 import json
 import duckdb
+from episerve_specs import InvalidParameterSchema
 from nicegui import ui, app as _napp
 from app.benchmarks import actions as bactions
 from app.benchmarks.errors import NotFound as BenchmarkNotFound
 from app.benchmarks.workflow import apply_benchmark, clear_benchmark, overlay_config, workflow_problems
 from app.clients import ckan as ckan_client
 from app.config import settings
+from app.model_config import config_problems, config_template
 from app.sql_validation import validate_transformation_sql
 from app.ui.layout import header
 from app.ui.session import executor, require_login
@@ -485,7 +487,6 @@ def register_workflow_pages():
                             ui.button(icon="close", on_click=lambda: config_inp.set_value("")).props("flat round dense").classes("text-gray-400")
                             ui.button("Format", icon="auto_fix_high", on_click=format_json).props("flat dense no-caps").classes("text-xs text-gray-500")
                     if state.get("config") is None:
-                        from app.model_config import config_template
                         template = config_template((state["model"] or {}).get("parameters"))
                         state["config"] = json.dumps(
                             overlay_config(template, state.get("benchmark"), set(template)), indent=2
@@ -569,8 +570,15 @@ def register_workflow_pages():
             except json.JSONDecodeError as e:
                 ui.notify(f"Invalid config JSON: {e}", type="negative", position="top")
                 return
-            from app.model_config import config_problems
-            problems = config_problems(config, model["parameters"]) if model.get("parameters") else []
+            parameters = model.get("parameters")
+            try:
+                problems = config_problems(config, parameters) if parameters is not None else []
+            except InvalidParameterSchema as exc:
+                ui.notify(
+                    f"Invalid parameter schema for model '{model['name']}': {exc}",
+                    type="negative", position="top",
+                )
+                return
             if problems:
                 ui.notify("Invalid model config: " + "; ".join(problems), type="negative", position="top")
                 return

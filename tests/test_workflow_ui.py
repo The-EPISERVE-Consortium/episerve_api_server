@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 
+import pytest
 from nicegui import ui
 
 from app.ui.workflow import pages
@@ -157,6 +158,25 @@ def test_step5_blocks_a_config_without_a_required_parameter(monkeypatch):
     _step5(monkeypatch, state, after)
     assert triggered == []
     assert any("'history_length' is a required property" in n for n in notes)
+
+
+@pytest.mark.parametrize("parameters", [[], {"properties": {"steps": {"type": "typo"}}}])
+def test_step5_reports_a_malformed_parameter_schema_without_scheduling(monkeypatch, parameters):
+    from app.clients import prefect as prefect_client
+
+    triggered = []
+    monkeypatch.setattr(prefect_client, "trigger_model_run", lambda **kw: triggered.append(kw))
+    monkeypatch.setattr(pages.settings, "prefect_api_url", "http://prefect")
+    notes = _notes(monkeypatch)
+    state = _benchmark_state()
+    state["model"] = {**MODEL, "parameters": parameters}
+
+    async def after(out, client, find, drain):
+        await click(button(find, "Trigger Run"), client)
+
+    _step5(monkeypatch, state, after)
+    assert triggered == []
+    assert any("Invalid parameter schema for model 'm'" in note for note in notes)
 
 
 def test_the_workflow_pages_show_the_api_box_for_starting_a_run(monkeypatch):
