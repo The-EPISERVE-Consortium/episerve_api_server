@@ -2,7 +2,29 @@
 
 import json
 
+import pytest
+
 from app.clients import ckan
+
+
+@pytest.mark.parametrize(("list_packages", "group", "qid_extra"), [
+    (ckan.list_models, "type-model", "model_qid"),
+    (ckan.list_processed_datasets, "type-raw-data", "qid"),
+    (ckan.list_model_runs, "type-model-run", "qid"),
+])
+def test_catalog_search_paginates_even_if_ckan_returns_short_pages(monkeypatch, list_packages, group, qid_extra):
+    calls = []
+
+    def fake_get(action, params):
+        assert action == "package_search"
+        assert params["fq"] == f"groups:{group}"
+        calls.append((params["start"], params["sort"]))
+        return {"count": 2, "results": [{"extras": [{"key": qid_extra, "value": f"Q{len(calls)}"}]}]}
+
+    monkeypatch.setattr(ckan, "_get", fake_get)
+    assert [package["qid"] for package in list_packages()] == ["Q1", "Q2"]
+    assert [start for start, _ in calls] == [0, 1]
+    assert calls[0][1] == calls[1][1] and calls[0][1].endswith("name asc")
 
 
 def test_list_model_runs_exposes_predictions_resource_id(monkeypatch):

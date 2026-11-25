@@ -123,6 +123,17 @@ def test_check_config_catalog_down_is_502(monkeypatch):
     assert client.post("/models/x/check-config", json={"config": {}}).status_code == 502
 
 
+def test_model_with_a_malformed_parameter_section_remains_listed(monkeypatch):
+    name = _FAKE_MODEL["name"]
+    _fake_catalog(monkeypatch, [{**_FAKE_MODEL, "parameters": []}])
+    listing = client.get("/models")
+    assert listing.status_code == 200 and listing.json()[0]["parameters"] is None
+    response = client.post(f"/models/{name}/check-config", json={"config": {}})
+    assert response.status_code == 502
+    assert name in response.json()["detail"]
+    assert "Invalid parameter schema" in response.json()["detail"]
+
+
 def test_check_config_needs_a_config_object(monkeypatch):
     _fake_catalog(monkeypatch, [_FAKE_MODEL])
     assert client.post(f"/models/{_FAKE_MODEL['name']}/check-config", json={"history_length": 3}).status_code == 422

@@ -16,19 +16,21 @@ from app.model_snapshot import image_repository
 logger = logging.getLogger(__name__)
 
 
-def config_problems(config: dict, parameters: dict) -> list[str]:
+def config_problems(config: dict, parameters: object) -> list[str]:
     """Return one message per violated rule (the parameter first, when there is one)."""
     return [f"{i.path}: {i.message}" if i.path else i.message for i in check_model_config(parameters, config)]
 
 
-def config_template(parameters: dict | None) -> dict:
+def config_template(parameters: object) -> dict:
     """A config to start from: every declared parameter, with its default or null."""
-    props = (parameters or {}).get("properties") or {}
-    defaults = model_config_defaults(parameters or {})
+    props = parameters.get("properties") if isinstance(parameters, dict) else None
+    if not isinstance(props, dict):
+        return {}
+    defaults = model_config_defaults(parameters)
     return {name: defaults.get(name) for name in props}
 
 
-def model_params(model_image: str) -> dict | None:
+def model_params(model_image: str) -> object:
     """The declared parameters of the catalog model with this image, or None if they cannot be determined.
 
     A catalog failure, an image the catalog does not know or a model without parameters in its card

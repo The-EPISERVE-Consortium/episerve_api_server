@@ -5,6 +5,8 @@ import duckdb
 from nicegui import ui
 from app.clients import ckan as ckan_client
 from app.config import settings
+from episerve_specs import InvalidParameterSchema
+
 from app.model_config import config_problems
 from app.sql_validation import validate_transformation_sql
 from app.ui.layout import header
@@ -303,7 +305,12 @@ def register_trigger_page():
                 except json.JSONDecodeError as e:
                     ui.notify(f"Invalid JSON: {e}", type="negative", position="top")
                     return
-                problems = config_problems(config, m["parameters"]) if m.get("parameters") else []
+                parameters = m.get("parameters")
+                try:
+                    problems = config_problems(config, parameters) if parameters is not None else []
+                except InvalidParameterSchema as exc:
+                    ui.notify(f"Invalid parameter schema for model '{m['name']}': {exc}", type="negative", position="top")
+                    return
                 if problems:
                     ui.notify("Invalid model config: " + "; ".join(problems), type="negative", position="top")
                     return

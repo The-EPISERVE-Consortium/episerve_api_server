@@ -105,3 +105,13 @@ def test_model_without_parameters_is_not_blocked(monkeypatch, triggered):
     body = {**BODY, "config": {}}
     assert client.post("/model-runs", json=body, headers=AUTH).status_code == 202
     assert len(triggered) == 1
+
+
+@pytest.mark.parametrize("parameters", [[], {"properties": {"history_length": {"type": "typo"}}}])
+def test_invalid_catalog_parameter_schema_is_reported_before_prefect(monkeypatch, triggered, parameters):
+    monkeypatch.setattr(router.ckan_client, "list_models", lambda: [{**MODEL, "parameters": parameters}])
+    response = client.post("/model-runs", json=BODY, headers=AUTH)
+    assert response.status_code == 502
+    assert IMAGE in response.json()["detail"]
+    assert "Invalid parameter schema" in response.json()["detail"]
+    assert triggered == []

@@ -1,3 +1,4 @@
+from episerve_specs import InvalidParameterSchema
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -12,7 +13,11 @@ router = APIRouter(prefix="/models", tags=["models"])
 @router.get("", response_model=list[Model])
 def get_models():
     try:
-        return ckan_client.list_models()
+        models = ckan_client.list_models()
+        return [
+            model if isinstance(model.get("parameters"), dict) else {**model, "parameters": None}
+            for model in models
+        ]
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
 
@@ -39,9 +44,12 @@ async def check_config(model: str, http_request: Request):
     if match is None:
         raise HTTPException(status_code=404, detail=f"unknown model '{model}'")
     parameters = match.get("parameters")
-    if not parameters:
+    if parameters is None:
         return ConfigCheckResult(model=match["name"], qid=match["qid"], valid=None, config=request.config)
-    problems = config_problems(request.config, parameters)
+    try:
+        problems = config_problems(request.config, parameters)
+    except InvalidParameterSchema as exc:
+        raise HTTPException(status_code=502, detail=f"Invalid parameter schema for model '{match['name']}': {exc}") from exc
     return ConfigCheckResult(
         model=match["name"],
         qid=match["qid"],

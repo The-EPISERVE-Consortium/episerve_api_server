@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+
 import requests
 from episerve_specs import MODEL_CARD_SECTIONS
 from app.config import settings
@@ -21,11 +23,27 @@ def _doip_url(qid: str) -> str:
     return f"{settings.doip_url.rstrip('/')}/doip/retrieve/{qid}"
 
 
+def _group_packages(group: str) -> Iterator[dict]:
+    """Read every package in a CKAN group using stable offset pagination."""
+    start = 0
+    while True:
+        result = _get("package_search", {
+            "fq": f"groups:{group}",
+            "rows": 1000,
+            "start": start,
+            "sort": "score desc, metadata_modified desc, name asc",
+        })
+        batch = result.get("results", [])
+        yield from batch
+        start += len(batch)
+        if not batch or start >= result.get("count", start):
+            return
+
+
 def list_models() -> list[dict]:
     """Return all CKAN datasets in the type-model group."""
-    result = _get("package_search", {"fq": "groups:type-model", "rows": 1000})
     models = []
-    for pkg in result.get("results", []):
+    for pkg in _group_packages("type-model"):
         extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
         qid          = extras.get("model_qid", "")
         docker_image = extras.get("docker_image", "")
@@ -51,7 +69,7 @@ def list_models() -> list[dict]:
 def _json_extra(extras: dict, key: str):
     try:
         return json.loads(extras[key]) if extras.get(key) else None
-    except json.JSONDecodeError:
+    except (TypeError, json.JSONDecodeError):
         return None
 
 
@@ -62,18 +80,20 @@ def _model_card(extras: dict) -> dict:
     never checked.
     """
     card = {section: _json_extra(extras, f"model_{section}") for section in MODEL_CARD_SECTIONS}
-    validation = _json_extra(extras, "model_card_validation") or {}
+    if card["parameters"] is None and "model_parameters" in extras:
+        # Keep a malformed declaration distinguishable from an absent section for run validation.
+        card["parameters"] = extras["model_parameters"] if extras["model_parameters"] is not None else "null"
+    validation = _json_extra(extras, "model_card_validation")
     valid = extras.get("model_card_valid")
     card["card_valid"] = {"true": True, "false": False}.get(valid)
-    card["card_issues"] = validation.get("issues", [])
+    card["card_issues"] = validation.get("issues", []) if isinstance(validation, dict) else []
     return card
 
 
 def list_processed_datasets() -> list[dict]:
     """Return processed datasets from CKAN (type-raw-data group)."""
-    result = _get("package_search", {"fq": "groups:type-raw-data", "rows": 1000})
     datasets = []
-    for pkg in result.get("results", []):
+    for pkg in _group_packages("type-raw-data"):
         extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
         qid = extras.get("qid", "")
         components = [
@@ -100,9 +120,8 @@ def list_processed_datasets() -> list[dict]:
 
 def list_model_runs() -> list[dict]:
     """Return model runs from CKAN (type-model-run group)."""
-    result = _get("package_search", {"fq": "groups:type-model-run", "rows": 1000})
     runs = []
-    for pkg in result.get("results", []):
+    for pkg in _group_packages("type-model-run"):
         extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
         qid = extras.get("qid", "")
         input_files  = [r["url"] for r in pkg.get("resources", []) if r.get("description") == "Input file"]

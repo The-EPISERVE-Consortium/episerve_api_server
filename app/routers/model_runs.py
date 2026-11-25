@@ -1,4 +1,5 @@
 import json
+from episerve_specs import InvalidParameterSchema
 from fastapi import APIRouter, Depends, HTTPException, Response
 from app import users
 from app.auth import require_right
@@ -28,7 +29,10 @@ def start_model_run(request: ModelRunRequest, user: User = Depends(require_right
         HTTPException: Configuration is invalid or Prefect is unavailable.
     """
     params = None if request.model_digest else model_params(request.model_image)
-    problems = config_problems(request.config, params) if params is not None else []
+    try:
+        problems = config_problems(request.config, params) if params is not None else []
+    except InvalidParameterSchema as exc:
+        raise HTTPException(status_code=502, detail=f"Invalid parameter schema for model '{request.model_image}': {exc}") from exc
     if problems:
         raise HTTPException(status_code=422, detail="Invalid model config: " + "; ".join(problems))
     try:
