@@ -1,5 +1,6 @@
 import json
 import requests
+from episerve_specs import MODEL_CARD_SECTIONS
 from app.config import settings
 
 
@@ -47,9 +48,6 @@ def list_models() -> list[dict]:
     return models
 
 
-_CARD_SECTIONS = ("task", "parameters", "inputs", "outputs", "resources", "documentation")
-
-
 def _json_extra(extras: dict, key: str):
     try:
         return json.loads(extras[key]) if extras.get(key) else None
@@ -63,7 +61,7 @@ def _model_card(extras: dict) -> dict:
     A section the card does not have is None; ``card_valid`` is None when the model was
     never checked.
     """
-    card = {section: _json_extra(extras, f"model_{section}") for section in _CARD_SECTIONS}
+    card = {section: _json_extra(extras, f"model_{section}") for section in MODEL_CARD_SECTIONS}
     validation = _json_extra(extras, "model_card_validation") or {}
     valid = extras.get("model_card_valid")
     card["card_valid"] = {"true": True, "false": False}.get(valid)

@@ -127,3 +127,12 @@ def test_check_config_needs_a_config_object(monkeypatch):
     _fake_catalog(monkeypatch, [_FAKE_MODEL])
     assert client.post(f"/models/{_FAKE_MODEL['name']}/check-config", json={"history_length": 3}).status_code == 422
     assert client.post(f"/models/{_FAKE_MODEL['name']}/check-config", content=b"{").status_code == 400
+
+
+def test_model_has_a_field_for_every_model_card_section():
+    # A section added to episerve_specs must also be returned by GET /models.
+    from episerve_specs import MODEL_CARD_SECTIONS
+
+    from app.schemas import Model
+
+    assert set(MODEL_CARD_SECTIONS) <= set(Model.model_fields)
