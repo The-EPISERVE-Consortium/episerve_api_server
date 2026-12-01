@@ -285,3 +285,15 @@ def test_download_event_carries_the_display_name():
     event, _ = lineage.event_for("Q1", fdo)
     assert event["job"]["name"] == "dataset-downloader/corona_incidence_states"
     assert event["run"]["facets"]["episerve"]["display_name"] == "Federal State COVID-19 7-Day Incidence"
+
+
+def test_pathogen_card_has_no_upstream_event():
+    """A card is written by hand: it must not appear as the result of a download."""
+    from app import lineage
+
+    fdo = {"@id": "Q1", "kernel": {"fdo:hasComponent": [{"@id": "components/pathogen-card.json", "componentId": "pathogen-card.json"}]},
+           "profile": {"@type": "Dataset", "additionalType": "pathogen-card", "name": "card"},
+           "provenance": {"prov:generatedAtTime": "2026-12-01T00:00:00Z"}}
+    assert lineage.kind_of(fdo) == "card"
+    result = lineage.upstream("Q1", lambda qid, version=None: fdo)
+    assert result["kind"] == "card" and result["events"] == [] and result["unresolved"] == []
