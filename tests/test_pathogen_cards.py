@@ -1,0 +1,210 @@
+"""GET /pathogen-cards*: the list comes from the catalog, the card itself from DOIP."""
+
+import copy
+import json
+from importlib import resources
+
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+from app.clients import ckan, doip
+from app.main import app
+from app.routers import pathogen_cards as router
+
+client = TestClient(app)
+
+QID = "Q1796144224645"
+COMMIT = "a" * 64
+OTHER = "b" * 64
+EXAMPLE = json.loads(resources.files("episerve_specs.specs.pathogen_card").joinpath(
+    "examples/invented-pathogen.json").read_text(encoding="utf-8"))
+
+
+def package(qid=QID, status="published", **extra):
+    extras = {"qid": qid, "card_status": status, "card_version": "0.1.0", "species": "Examplevirus", "ncbi_taxon": "1",
+              "subtypes": "a,b", "parameters": "generation_time,incubation_period", "record_count": "3",
+              "pathogen_card_valid": "true", "access": "open", "modified": "2026-12-01T00:00:00Z", **extra}
+    return {"name": qid.lower(), "title": "Pathogen card: Example", "notes": "About it.", "license_id": "cc-zero",
+            "extras": [{"key": k, "value": v} for k, v in extras.items()],
+            "resources": [{"name": "fdo.json", "url": "https://ckan/fdo.json"},
+                          {"name": "pathogen-card.json",
+                           "url": f"https://doip.example/doip/retrieve/{qid}/pathogen-card.json?version={COMMIT}"}]}
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    packages = [package(), package("Q2", status="draft", subtypes="", parameters="", pathogen_card_valid="false")]
+    groups = []
+
+    def read(group):
+        groups.append(group)
+        return iter(packages)
+
+    monkeypatch.setattr(ckan, "_group_packages", read)
+    return packages, groups
+
+
+@pytest.fixture
+def card(monkeypatch):
+    document = copy.deepcopy(EXAMPLE)
+    asked = []
+
+    def fetch(qid, component, version=None):
+        asked.append((qid, component, version))
+        return None if version == OTHER else json.dumps(document).encode()
+
+    monkeypatch.setattr(router.doip_client, "fetch_component", fetch)
+    return document, asked
+
+
+# ── list ──────────────────────────────────────────────────────────────────────
+
+def test_the_list_holds_published_cards_by_default(catalog):
+    body = client.get("/pathogen-cards").json()
+    assert [c["qid"] for c in body] == [QID]
+    assert catalog[1] == ["type-pathogen-card"]
+    entry = body[0]
+    assert entry["name"] == "Pathogen card: Example" and entry["status"] == "published"
+    assert entry["species"] == "Examplevirus" and entry["ncbi_taxon"] == "1"
+    assert entry["subtypes"] == ["a", "b"]
+    assert entry["parameters"] == ["generation_time", "incubation_period"]
+    assert entry["record_count"] == 3 and entry["license"] == "cc-zero" and entry["card_valid"] is True
+    assert entry["version"] == COMMIT
+    assert entry["card_url"].endswith(f"pathogen-card.json?version={COMMIT}")
+    assert entry["doip_url"].endswith(f"/doip/retrieve/{QID}")
+
+
+@pytest.mark.parametrize("status,qids", [("draft", ["Q2"]), ("all", [QID, "Q2"])])
+def test_the_list_can_include_drafts(catalog, status, qids):
+    body = client.get("/pathogen-cards", params={"status": status}).json()
+    assert [c["qid"] for c in body] == qids
+
+
+def test_empty_catalog_fields(catalog):
+    entry = client.get("/pathogen-cards", params={"status": "draft"}).json()[0]
+    assert entry["subtypes"] == [] and entry["parameters"] == [] and entry["card_valid"] is False
+
+
+def test_unknown_status_is_refused(catalog):
+    assert client.get("/pathogen-cards", params={"status": "reviewed"}).status_code == 422
+
+
+def test_catalog_failure_is_502(monkeypatch):
+    def down(group):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(ckan, "_group_packages", down)
+    for path in ("/pathogen-cards", f"/pathogen-cards/{QID}", f"/pathogen-cards/{QID}/evidence"):
+        assert client.get(path).status_code == 502
+
+
+# ── one card ──────────────────────────────────────────────────────────────────
+
+def test_a_card_with_its_document_at_the_catalog_version(catalog, card):
+    body = client.get(f"/pathogen-cards/{QID.lower()}").json()
+    assert body["qid"] == QID and body["version"] == COMMIT
+    assert body["status"] == "published" and body["card"] == card[0]
+    assert body["valid"] is True and body["issues"] == []
+    assert card[1] == [(QID, "pathogen-card.json", COMMIT)]
+
+
+def test_status_and_summary_come_from_the_version_read(catalog, card):
+    card[0]["card"]["status"] = "draft"
+    del card[0]["records"][0]["source"]
+    body = client.get(f"/pathogen-cards/{QID}", params={"version": "c" * 64}).json()
+    assert body["status"] == "draft" and body["version"] == "c" * 64
+    assert body["valid"] is False and body["issues"][0]["severity"] == "error"
+    assert card[1][0][2] == "c" * 64
+
+
+@pytest.mark.parametrize("suffix", ["", "/evidence"])
+def test_unknown_card_or_version_is_404(catalog, card, suffix):
+    assert client.get(f"/pathogen-cards/Q999{suffix}").status_code == 404
+    assert client.get(f"/pathogen-cards/{QID}{suffix}", params={"version": OTHER}).status_code == 404
+    assert client.get(f"/pathogen-cards/{QID}{suffix}", params={"version": "main"}).status_code == 422
+
+
+def test_a_restricted_card_is_not_served(catalog, card):
+    catalog[0][0]["extras"].append({"key": "access", "value": "restricted"})
+    for suffix in ("", "/evidence"):
+        assert client.get(f"/pathogen-cards/{QID}{suffix}").status_code == 403
+    assert card[1] == []
+
+
+@pytest.mark.parametrize("content", [b"not json", b"[1]", b"\xff"])
+def test_an_unreadable_card_is_502(catalog, monkeypatch, content):
+    monkeypatch.setattr(router.doip_client, "fetch_component", lambda *a, **k: content)
+    for suffix in ("", "/evidence"):
+        assert client.get(f"/pathogen-cards/{QID}{suffix}").status_code == 502
+
+
+def test_doip_failure_is_502(catalog, monkeypatch):
+    def down(*a, **k):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(router.doip_client, "fetch_component", down)
+    assert client.get(f"/pathogen-cards/{QID}").status_code == 502
+
+
+# ── evidence ──────────────────────────────────────────────────────────────────
+
+def ids(**params):
+    response = client.get(f"/pathogen-cards/{QID}/evidence", params=params)
+    assert response.status_code == 200, response.text
+    return [r["id"] for r in response.json()["records"]]
+
+
+def test_excluded_records_are_left_out_by_default(catalog, card):
+    body = client.get(f"/pathogen-cards/{QID}/evidence").json()
+    assert body["qid"] == QID and body["status"] == "published" and body["card_version"] == "0.1.0"
+    assert body["version"] == COMMIT
+    assert body["records"] == card[0]["records"][:2]
+    assert ids(include_excluded=True) == ["ev-0001", "ev-0002", "ev-0003"]
+
+
+def test_evidence_filters(catalog, card):
+    assert ids(parameter="reproduction_number") == ["ev-0002"]
+    assert ids(subtype="a") == ["ev-0001"]
+    assert ids(subtype="none") == ["ev-0002"]
+    assert ids(subtype="a", parameter="reproduction_number") == []
+
+
+def test_an_unknown_parameter_is_refused(catalog, card):
+    assert client.get(f"/pathogen-cards/{QID}/evidence", params={"parameter": "incubation"}).status_code == 422
+
+
+def test_malformed_records_do_not_break_the_filters(catalog, card):
+    card[0]["records"] = [1, {"id": "x", "parameter": ["p"]}]
+    assert ids() == ["x"]
+    card[0]["records"] = {"a": 1}
+    card[0]["card"] = []
+    assert ids() == []
+
+
+# ── DOIP client ───────────────────────────────────────────────────────────────
+
+class Response:
+    def __init__(self, status, content=b"{}"):
+        self.status_code, self.content = status, content
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+@pytest.mark.parametrize("status,expected", [(200, b"{}"), (404, None)])
+def test_fetch_component(monkeypatch, status, expected):
+    seen = {}
+
+    def get(url, params=None, timeout=None):
+        seen.update(url=url, params=params)
+        return Response(status)
+
+    monkeypatch.setattr(doip.requests, "get", get)
+    assert doip.fetch_component(QID, "pathogen-card.json", version=COMMIT) == expected
+    assert seen["url"].endswith(f"/doip/retrieve/{QID}/pathogen-card.json") and seen["params"] == {"version": COMMIT}
+
+
+def test_fetch_component_server_error(monkeypatch):
+    monkeypatch.setattr(doip.requests, "get", lambda *a, **k: Response(500))
+    with pytest.raises(requests.HTTPError):
+        doip.fetch_component(QID, "pathogen-card.json")

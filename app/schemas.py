@@ -34,6 +34,44 @@ class Model(BaseModel):
     card_issues: list[dict[str, Any]] = []
 
 
+class PathogenCard(BaseModel):
+    """A pathogen card as the catalog lists it."""
+
+    qid: str
+    name: str
+    description: str = ""
+    status: str                          # draft or published
+    card_version: str = ""
+    species: str = ""
+    ncbi_taxon: str = ""
+    subtypes: list[str] = []
+    parameters: list[str] = []           # covered by the records that are not excluded
+    record_count: int = 0
+    license: str = ""
+    access: str = ""
+    card_valid: bool | None = None       # None: not checked
+    last_modified: str = ""
+    version: str = ""                    # lakeFS commit the catalog links to
+    card_url: str = ""
+    doip_url: str = ""
+
+
+class PathogenCardDocument(PathogenCard):
+    """A card with its document (spec pathogen-card of episerve_specs) at ``version``."""
+
+    card: dict[str, Any]
+    valid: bool
+    issues: list[dict[str, Any]] = []
+
+
+class PathogenCardEvidence(BaseModel):
+    qid: str
+    status: str
+    card_version: str = ""
+    version: str = ""
+    records: list[dict[str, Any]]
+
+
 class ConfigCheckRequest(BaseModel):
     config: dict[str, Any]
 

@@ -55,6 +55,22 @@ def fetch_fdo(qid: str, timeout: int = 20, version: str | None = None) -> dict |
     return body
 
 
+def fetch_component(qid: str, component: str, version: str | None = None, timeout: int = 30) -> bytes | None:
+    """The bytes of a component from the DOIP gateway, or None when it (or the version) does not exist.
+
+    Raises:
+        requests.RequestException: The DOIP server is unreachable or answers with another error.
+    """
+    from app.config import settings
+
+    resp = requests.get(f"{settings.doip_url.rstrip('/')}/doip/retrieve/{qid}/{component}",
+                        params={"version": version} if version else None, timeout=timeout)
+    if resp.status_code in (400, 404):
+        return None
+    resp.raise_for_status()
+    return resp.content
+
+
 def latest_version(qid: str, timeout: int = 20) -> str | None:
     """The newest lakeFS commit of an object (``/doip/versions/<QID>?limit=1``), or None when it is not known."""
     from app.config import settings

@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterator
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from episerve_specs import MODEL_CARD_SECTIONS
@@ -88,6 +89,37 @@ def _model_card(extras: dict) -> dict:
     card["card_valid"] = {"true": True, "false": False}.get(valid)
     card["card_issues"] = validation.get("issues", []) if isinstance(validation, dict) else []
     return card
+
+
+def list_pathogen_cards() -> list[dict]:
+    """Return the pathogen cards from CKAN (type-pathogen-card group), drafts included."""
+    cards = []
+    for pkg in _group_packages("type-pathogen-card"):
+        extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
+        qid = extras.get("qid", "")
+        card_url = next((r["url"] for r in pkg.get("resources", []) if r.get("name") == "pathogen-card.json"), "")
+        count = extras.get("record_count", "")
+        cards.append({
+            "qid": qid,
+            "name": pkg.get("title", ""),
+            "description": pkg.get("notes", ""),
+            "status": extras.get("card_status", ""),
+            "card_version": extras.get("card_version", ""),
+            "species": extras.get("species", ""),
+            "ncbi_taxon": extras.get("ncbi_taxon", ""),
+            "subtypes": [s for s in extras.get("subtypes", "").split(",") if s],
+            "parameters": [p for p in extras.get("parameters", "").split(",") if p],
+            "record_count": int(count) if count.isdigit() else 0,
+            "license": pkg.get("license_id") or "",
+            "access": extras.get("access", ""),
+            "card_valid": {"true": True, "false": False}.get(extras.get("pathogen_card_valid")),
+            "last_modified": extras.get("modified", ""),
+            # the lakeFS commit the catalog links to
+            "version": parse_qs(urlsplit(card_url).query).get("version", [""])[0],
+            "card_url": card_url,
+            "doip_url": _doip_url(qid) if qid else "",
+        })
+    return cards
 
 
 def list_processed_datasets() -> list[dict]:

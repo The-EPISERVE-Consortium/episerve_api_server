@@ -98,6 +98,9 @@ shows only FDO metadata, which the DOIP server serves openly.
 | `GET` | `/datasets` | List processed FDO datasets from CKAN (`type-raw-data` group) |
 | `GET` | `/models` | List forecast models from CKAN (`type-model` group) |
 | `POST` | `/models/{model}/check-config` | Check a run config against the model's card, without starting a run |
+| `GET` | `/pathogen-cards?status=` | List pathogen cards from CKAN (`type-pathogen-card` group); `published` (default), `draft` or `all` |
+| `GET` | `/pathogen-cards/{qid}?version=` | One card with its document (read through DOIP) and validation result |
+| `GET` | `/pathogen-cards/{qid}/evidence?parameter=&subtype=&include_excluded=&version=` | The estimates of a card; excluded records are left out unless asked for, `subtype=none` selects records without a subtype |
 | `GET` | `/schemas` | List the specs and their versions |
 | `GET` | `/schemas/{spec}/v{N}.json` | JSON Schema of one spec version |
 | `POST` | `/validate/{spec}` | Validate a JSON document against a spec |
@@ -266,6 +269,7 @@ All configuration via environment variables. In K8s these come from sealed secre
 | Endpoint | Backend |
 |---|---|
 | `GET /datasets`, `GET /models`, `GET /model-runs*` | CKAN (`ckan.ckan.svc.cluster.local` in K8s) |
+| `GET /pathogen-cards*` | CKAN, and the DOIP server for a card's document |
 | `POST /model-runs` | Prefect (`prefect-server.default.svc.cluster.local:4200` in K8s) |
 
 ## Known issues
