@@ -87,7 +87,7 @@ commit is the `version` facet. When a run or benchmark read a dataset at a commi
 from `data-processed` at that commit, so its download event (time, version) is the download that produced exactly
 the version used; a dataset read at two versions gives two download events. If the FDO is not there at that
 commit, the current one is used. Benchmarks whose FDO names only source QIDs get the pinned
-`data_commit` and, when the source has one file, that file. A model (software) has no event. Answer:
+`data_commit` and, when the source has one file, that file. A model (software) and a pathogen card (written by hand) have no event. Answer:
 `{"object", "kind", "events", "unresolved", "truncated"}`, or with `format=ndjson` one event per line
 (`application/x-ndjson`), e.g. to post to Marquez. Unknown QID `404`, DOIP unreachable `502`. No login: it
 shows only FDO metadata, which the DOIP server serves openly.

@@ -123,13 +123,15 @@ def _components(fdo: dict) -> list[str]:
 
 
 def kind_of(fdo: dict) -> str:
-    """``run``, ``benchmark``, ``model`` or ``dataset``."""
+    """``run``, ``benchmark``, ``model``, ``card`` (a pathogen card) or ``dataset``."""
     provenance = fdo.get("provenance") or {}
     profile = fdo.get("profile") or {}
     if provenance.get("@type") == "prov:Activity" or "prov:used" in provenance:
         return "run"
     if profile.get("additionalType") == "benchmarks" or "episerveBenchmark" in profile:
         return "benchmark"
+    if profile.get("additionalType") == "pathogen-card":
+        return "card"
     if profile.get("@type") == "SoftwareApplication" or str((fdo.get("kernel") or {}).get("digitalObjectType", "")).endswith("SoftwareApplication"):
         return "model"
     return "dataset"
@@ -177,7 +179,7 @@ def event_for(qid: str, fdo: dict, version: str | None = None) -> tuple[dict | N
     provenance = fdo.get("provenance") or {}
     kernel = fdo.get("kernel") or {}
     when = provenance.get("prov:endedAtTime") or provenance.get("prov:generatedAtTime") or kernel.get("modified") or ""
-    if kind == "model":
+    if kind in ("model", "card"):      # software, or written by hand: nothing produced it from data
         return None, []
 
     if kind == "run":
