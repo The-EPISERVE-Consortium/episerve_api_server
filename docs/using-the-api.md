@@ -29,8 +29,8 @@ Send it as `Authorization: Bearer <token>`. Changing the password or disabling t
 the token invalid at once. The [EPISERVE client](https://the-episerve-consortium.github.io/episerve_client/)
 does this with `episerve login`.
 
-After 5 failed logins from one address, or 30 for one email address, within 15 minutes,
-further logins are refused with `429` for a while (see [Login lock](operations.md#login-lock)).
+After too many failed logins, further logins are refused with `429` for a while (see
+[Login lock](operations.md#login-lock)).
 
 ## Rights
 

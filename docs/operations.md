@@ -32,7 +32,7 @@ secrets from the cluster.
 | `BLACKBOARD_DB`, `BLACKBOARD_USER`, `BLACKBOARD_PASSWORD` | `agent_blackboard`, —, — | password: secret `blackboard-credentials` |
 | `BENCHMARKS_DB`, `BENCHMARKS_USER`, `BENCHMARKS_PASSWORD` | `benchmarks`; user and password default to the `BLACKBOARD_*` values | also holds the `users` table |
 | `AGENTMAIL_API_KEY`, `AGENTMAIL_INBOX`, `AGENTMAIL_URL` | —, —, `https://api.agentmail.to` | optional secret `agentmail-credentials` (`api-key`, `inbox`) |
-| `AUTH_MASTER_SECRET` | — | must be a strong random value |
+| `AUTH_MASTER_SECRET` | — | required; signs tokens and reset links. The server refuses to start while it is unset or still the shipped default |
 | `SESSION_SECRET` | — | required; the server refuses to start while unset or still the shipped default |
 | `ALLOW_INSECURE_DEFAULT_SECRETS` | — | `1` allows the default secrets: local development and tests only |
 
@@ -90,13 +90,9 @@ returns `False`. To test it in the pod: `python -m app.mailer <to> <subject> <te
 
 ## Login lock
 
-`app/login_guard.py` counts failed logins (`/login` and `POST /auth/token`) in memory over 15
-minutes: at most 5 per IP address (whatever accounts they were for) and 30 per email (guessing
-spread over many addresses). At the limit the login is refused before any password is checked
-(`429` with `Retry-After`, a message on the page). A success clears the counter of that email
-but not that of the IP address. The IP address is the last `X-Forwarded-For` entry, the one the
-gateway appended. A restart resets the counters, and each replica counts on its own. People
-behind one shared address share the 5 attempts.
+`app/login_guard.py` limits failed logins (`/login` and `POST /auth/token`) per IP address and
+per account. At the limit, further logins are refused for a while with `429` and `Retry-After`,
+before any password is checked; the login page shows a message.
 
 ## Database migrations
 
