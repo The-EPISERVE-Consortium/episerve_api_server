@@ -9,6 +9,7 @@ site_url = "https://the-episerve-consortium.github.io/episerve_api_server/"
 repo_url = "https://github.com/The-EPISERVE-Consortium/episerve_api_server"
 repo_name = "episerve_api_server"
 edit_uri = "edit/main/docs/"
+extra_css = ["stylesheets/episerve.css"]
 nav = [
   { "Home" = "index.md" },
   { "Using the API" = "using-the-api.md" },
@@ -30,6 +31,7 @@ nav = [
 
 [project.theme]
 language = "en"
+favicon = "assets/favicon.ico"
 features = [
   "content.code.copy",
   "content.tabs.link",
@@ -41,19 +43,9 @@ features = [
   "toc.follow",
 ]
 
+# One light scheme in the colours of https://episerve.zib.de/ (docs/stylesheets/episerve.css)
 [[project.theme.palette]]
-media = "(prefers-color-scheme: light)"
-scheme = "default"
-primary = "teal"
-toggle.icon = "lucide/moon"
-toggle.name = "Dark mode"
-
-[[project.theme.palette]]
-media = "(prefers-color-scheme: dark)"
-scheme = "slate"
-primary = "teal"
-toggle.icon = "lucide/sun"
-toggle.name = "Light mode"
+scheme = "episerve"
 
 [project.markdown_extensions]
 admonition = {}

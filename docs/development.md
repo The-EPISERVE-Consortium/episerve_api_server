@@ -85,3 +85,8 @@ to `main`.
 The [API reference](api-reference.md) is generated from the routes by
 `scripts/gen_api_reference.py`; the generated page is not committed. To change a line, change
 the endpoint's docstring; the rights come from its `require_right` dependency.
+
+The look follows the [EPISERVE website](https://episerve.zib.de/): the colours, shapes and
+wordmark are in `docs/stylesheets/episerve.css`, the favicon in `docs/assets/`. The same two
+files are in the documentation of `episerve_client`, so both sites keep working on their own; when
+you change one, copy it to the other.

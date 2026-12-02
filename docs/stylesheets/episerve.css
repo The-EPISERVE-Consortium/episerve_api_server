@@ -1,0 +1,351 @@
+/* EPISERVE look for the documentation sites (Zensical), after https://episerve.zib.de/
+ *
+ * Only the theme's documented colour variables and its md-* classes are used, no template
+ * changes. Colours and shapes come from the website's static/css/custom.css.
+ */
+
+/* ── colours (the scheme "episerve" is set in zensical.toml) ─────────── */
+[data-md-color-scheme="episerve"] {
+  --ep-bg:         #eae8db;
+  --ep-bg-card:    #e0ddd2;
+  --ep-bg-dark:    #26251e;
+  --ep-border:     #ccc9bc;
+  --ep-accent:     #4a7c59;
+  --ep-text:       #26251e;
+  --ep-text-dim:   #5a5850;
+  --ep-text-muted: #8a8880;
+  --ep-radius:     12px;
+
+  --md-default-bg-color:            var(--ep-bg);
+  --md-default-bg-color--light:     rgba(234, 232, 219, 0.7);
+  --md-default-bg-color--lighter:   rgba(234, 232, 219, 0.3);
+  --md-default-bg-color--lightest:  rgba(234, 232, 219, 0.12);
+  --md-default-fg-color:            var(--ep-text);
+  --md-default-fg-color--light:     var(--ep-text-dim);
+  --md-default-fg-color--lighter:   var(--ep-text-muted);
+  --md-default-fg-color--lightest:  var(--ep-border);
+
+  --md-primary-fg-color:            var(--ep-bg);
+  --md-primary-fg-color--light:     var(--ep-bg-card);
+  --md-primary-fg-color--dark:      var(--ep-bg-dark);
+  --md-primary-bg-color:            var(--ep-text);
+  --md-primary-bg-color--light:     var(--ep-text-dim);
+
+  --md-accent-fg-color:             var(--ep-accent);
+  --md-accent-fg-color--transparent: rgba(74, 124, 89, 0.1);
+  --md-accent-bg-color:             #fff;
+
+  --md-typeset-color:               var(--ep-text-dim);
+  --md-typeset-a-color:             var(--ep-accent);
+  --md-typeset-table-color:         var(--ep-border);
+
+  --md-code-bg-color:               var(--ep-bg-card);
+  --md-code-fg-color:               var(--ep-text);
+
+  --md-footer-bg-color:             var(--ep-bg-dark);
+  --md-footer-bg-color--dark:       var(--ep-bg-dark);
+  --md-footer-fg-color:             rgba(255, 255, 255, 0.85);
+  --md-footer-fg-color--light:      rgba(255, 255, 255, 0.5);
+  --md-footer-fg-color--lighter:    rgba(255, 255, 255, 0.35);
+
+  --md-mermaid-node-bg-color:       var(--ep-bg-card);
+  --md-mermaid-node-fg-color:       var(--ep-text);
+  --md-mermaid-edge-color:          var(--ep-text-dim);
+  --md-mermaid-label-bg-color:      var(--ep-bg);
+}
+
+body {
+  letter-spacing: 0.01em;
+}
+
+/* ── header: a floating pill bar with the wordmark ───────────────────── */
+.md-header {
+  background: transparent;
+  box-shadow: none !important;
+  padding-top: 0.6rem;
+}
+
+.md-header__inner {
+  max-width: 64rem;
+  height: 2.6rem;
+  padding: 0 0.6rem 0 1rem;
+  background: rgba(234, 232, 219, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--ep-border);
+  border-radius: 999px;
+  box-shadow: 0 2px 20px rgba(38, 37, 30, 0.08);
+  color: var(--ep-text);
+}
+
+/* the logo icon becomes the wordmark EPI SERVE */
+.md-header .md-logo svg,
+.md-header .md-logo img {
+  display: none;
+}
+
+.md-header .md-logo::before,
+.md-header .md-logo::after {
+  font-size: 0.9rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.md-header .md-logo::before {
+  content: "EPI";
+  color: var(--ep-text);
+}
+
+.md-header .md-logo::after {
+  content: "SERVE";
+  color: var(--ep-accent);
+}
+
+.md-header .md-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-right: 0.4rem;
+}
+
+.md-header__title {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ep-text-dim);
+}
+
+.md-header__button,
+.md-header__source {
+  color: var(--ep-text-dim);
+}
+
+/* search: a pill */
+.md-search__button,
+.md-search__form,
+.md-search__input {
+  border-radius: 999px;
+}
+
+.md-search__button {
+  background: var(--ep-bg-card);
+  color: var(--ep-text-dim);
+}
+
+/* ── navigation ──────────────────────────────────────────────────────── */
+.md-nav__link {
+  color: var(--ep-text-dim);
+}
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  color: var(--ep-accent);
+  font-weight: 600;
+}
+
+.md-nav__link:hover,
+.md-nav__link:focus {
+  color: var(--ep-text);
+}
+
+/* ── content typography ──────────────────────────────────────────────── */
+.md-typeset {
+  line-height: 1.75;
+}
+
+.md-typeset h1 {
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--ep-text);
+  margin-bottom: 0.6em;
+}
+
+/* the short green line under the page title */
+.md-typeset h1::after {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 3px;
+  margin-top: 0.55em;
+  background: var(--ep-accent);
+  border-radius: 2px;
+}
+
+.md-typeset h2 {
+  font-size: 1.15em;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ep-accent);
+  border-bottom: 1px solid var(--ep-border);
+  padding-bottom: 0.4em;
+  margin-top: 2.2em;
+}
+
+.md-typeset h3 {
+  font-weight: 600;
+  color: var(--ep-text);
+}
+
+.md-typeset strong {
+  color: var(--ep-text);
+}
+
+.md-typeset a {
+  text-decoration: none;
+}
+
+.md-typeset a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.md-typeset li::marker {
+  color: var(--ep-accent);
+}
+
+/* ── code ────────────────────────────────────────────────────────────── */
+.md-typeset code {
+  border-radius: 4px;
+}
+
+/* code blocks: dark, as on the website */
+.md-typeset pre > code,
+.md-typeset .highlight pre > code {
+  background: var(--ep-bg-dark);
+  color: var(--ep-bg);
+  border-radius: var(--ep-radius);
+  padding: 1rem 1.2rem;
+}
+
+.md-typeset .highlight {
+  --md-code-fg-color:          var(--ep-bg);
+  --md-code-bg-color:          var(--ep-bg-dark);
+  --md-code-hl-color:          rgba(234, 232, 219, 0.1);
+  --md-code-hl-keyword-color:  #9cc5a7;
+  --md-code-hl-string-color:   #e2b07a;
+  --md-code-hl-name-color:     var(--ep-bg);
+  --md-code-hl-function-color: #b9d4e8;
+  --md-code-hl-number-color:   #e2b07a;
+  --md-code-hl-constant-color: #c7a8de;
+  --md-code-hl-comment-color:  #8a8880;
+  --md-code-hl-operator-color: #cfcbb9;
+  --md-code-hl-punctuation-color: #cfcbb9;
+  --md-code-hl-variable-color: #b9d4e8;
+  --md-code-hl-generic-color:  #cfcbb9;
+  border-radius: var(--ep-radius);
+}
+
+.md-typeset .md-code__button,
+.md-clipboard {
+  color: rgba(234, 232, 219, 0.5);
+}
+
+/* ── tables ──────────────────────────────────────────────────────────── */
+.md-typeset table:not([class]) {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0.72rem;
+}
+
+.md-typeset table:not([class]) th {
+  color: var(--ep-text);
+  font-weight: 700;
+  background: transparent;
+  border-bottom: 1px solid var(--ep-text-muted);
+}
+
+.md-typeset table:not([class]) td {
+  border-top: none;
+  border-bottom: 1px solid var(--ep-border);
+}
+
+/* ── boxes: tabs, notes, buttons ─────────────────────────────────────── */
+.md-typeset .admonition,
+.md-typeset details {
+  border-radius: var(--ep-radius);
+  box-shadow: none;
+}
+
+.md-typeset .admonition-title,
+.md-typeset summary {
+  background: transparent;
+}
+
+.md-typeset .tabbed-labels > label {
+  color: var(--ep-text-dim);
+}
+
+.md-typeset .md-button {
+  background: transparent;
+  border-radius: 999px;
+  border: 1px solid var(--ep-border);
+  color: var(--ep-text);
+  font-weight: 600;
+}
+
+.md-typeset .md-button:hover {
+  background: var(--ep-bg-card);
+  border-color: var(--ep-text-muted);
+  color: var(--ep-text);
+}
+
+.md-typeset .md-button--primary,
+.md-typeset .md-button--primary:hover {
+  background: var(--ep-text);
+  border-color: var(--ep-text);
+  color: var(--ep-bg);
+}
+
+.md-typeset .md-button--primary:hover {
+  opacity: 0.82;
+}
+
+/* ── footer: dark, with the large faint wordmark ─────────────────────── */
+.md-footer-meta {
+  background: var(--ep-bg-dark);
+}
+
+.md-footer-meta::before {
+  content: "EPISERVE";
+  display: block;
+  font-size: clamp(4rem, 12vw, 8rem);
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  user-select: none;
+  padding-top: 1rem;
+}
+
+.md-footer {
+  background: var(--ep-bg-dark);
+}
+
+.md-footer__link,
+.md-footer__title,
+.md-footer__button,
+.md-footer__direction {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.md-footer__direction {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.md-copyright,
+.md-copyright a {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* the file name above a code block */
+.md-typeset .highlight .filename,
+.md-typeset .highlight > .filename {
+  background: var(--ep-bg-dark);
+  color: rgba(234, 232, 219, 0.6);
+  border-bottom: 1px solid rgba(234, 232, 219, 0.12);
+  border-radius: var(--ep-radius) var(--ep-radius) 0 0;
+}
