@@ -4,6 +4,57 @@
  * changes. Colours and shapes come from the website's static/css/custom.css.
  */
 
+/* ── fonts: Inter, served from this site (assets/fonts, SIL Open Font License, see OFL.txt).
+ *    zensical.toml sets font = false, so nothing is loaded from Google. Code uses the system
+ *    monospace fonts, like the website. ──────────────────────────────────────────────────── */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-Medium.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-MediumItalic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-Bold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/Inter-BoldItalic.woff2") format("woff2");
+}
+
+:root {
+  --md-text-font: "Inter";
+  --md-code-font: Consolas, Monaco, "Andale Mono", "Ubuntu Mono";
+}
+
 /* ── colours (the scheme "episerve" is set in zensical.toml) ─────────── */
 [data-md-color-scheme="episerve"] {
   --ep-bg:         #eae8db;
@@ -78,34 +129,15 @@ body {
   color: var(--ep-text);
 }
 
-/* the logo icon becomes the wordmark EPI SERVE */
-.md-header .md-logo svg,
-.md-header .md-logo img {
-  display: none;
-}
-
-.md-header .md-logo::before,
-.md-header .md-logo::after {
-  font-size: 0.9rem;
-  font-weight: 900;
-  letter-spacing: 0.12em;
-}
-
-.md-header .md-logo::before {
-  content: "EPI";
-  color: var(--ep-text);
-}
-
-.md-header .md-logo::after {
-  content: "SERVE";
-  color: var(--ep-accent);
-}
-
-.md-header .md-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
+/* the logo is the wordmark (assets/episerve-wordmark.svg, set in zensical.toml) */
+.md-header__button.md-logo {
   margin-right: 0.4rem;
+  padding: 0.2rem;
+}
+
+.md-header__button.md-logo img {
+  height: 0.75rem;
+  width: auto;
 }
 
 .md-header__title {

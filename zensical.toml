@@ -32,6 +32,9 @@ nav = [
 [project.theme]
 language = "en"
 favicon = "assets/favicon.ico"
+logo = "assets/episerve-wordmark.svg"
+# fonts: self-hosted Inter (docs/stylesheets/episerve.css), nothing from Google
+font = false
 features = [
   "content.code.copy",
   "content.tabs.link",
