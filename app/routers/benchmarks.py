@@ -160,7 +160,7 @@ def get_leaderboard(
 
 @router.post("", response_model=BenchmarkOut, status_code=201)
 def create_benchmark(request: BenchmarkCreate, user: User = Depends(require_right("benchmarks"))):
-    """Create a draft benchmark (the series can be narrowed by up to three equality filters)."""
+    """Create a draft benchmark; any number of equality filters (`filters`) select its series."""
     try:
         filters = request.filters if request.filters is not None else _single_filter(
             request.filter_column, request.filter_value)
