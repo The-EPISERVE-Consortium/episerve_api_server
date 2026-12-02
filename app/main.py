@@ -157,6 +157,9 @@ def health():
     return {"status": "ok"}
 
 
+# Refuse to start without a real token secret (it is read again when signing).
+require_secret("AUTH_MASTER_SECRET", dev_default="episerve-dev-secret-change-me")
+
 register_pages()
 ui.run_with(
     app,

@@ -69,8 +69,8 @@ class Settings:
     # Server
     port: int = int(os.environ.get("PORT", "8000"))
 
-    # Auth
-    auth_master_secret: str = os.environ.get("AUTH_MASTER_SECRET", "episerve-dev-secret-change-me")
+    # Auth: AUTH_MASTER_SECRET (signs tokens and reset links) is read by app.users.master_secret(),
+    # which refuses an unset value or the shipped placeholder.
 
 
 settings = Settings()

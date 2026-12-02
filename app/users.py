@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from app import db
-from app.config import settings
+from app.secrets import require_secret
 
 RIGHTS = ("runs", "benchmarks", "blackboard", "pathogen-cards", "admin")
 
@@ -156,9 +156,22 @@ def _today() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d")
 
 
+def master_secret() -> str:
+    """The secret that signs tokens and reset links.
+
+    Unset or the placeholder from this repository is refused (RuntimeError): anyone could then
+    forge a token for any user. ``ALLOW_INSECURE_DEFAULT_SECRETS=1`` (local development and
+    tests only) allows the placeholder.
+    """
+    return require_secret("AUTH_MASTER_SECRET", dev_default=_DEV_SECRET)
+
+
+_DEV_SECRET = "episerve-dev-secret-change-me"
+
+
 def _sign(user_id: int, day: str, password_hash: str) -> str:
     message = f"{user_id}|{day}|{password_hash}".encode()
-    return hmac.new(settings.auth_master_secret.encode(), message, hashlib.sha256).hexdigest()
+    return hmac.new(master_secret().encode(), message, hashlib.sha256).hexdigest()
 
 
 def issue_token(user: User) -> str:
@@ -192,7 +205,7 @@ RESET_VALID_SECONDS = 3600
 
 def _reset_signature(user_id: int, expires: int, password_hash: str) -> str:
     message = f"reset|{user_id}|{expires}|{password_hash}".encode()
-    return hmac.new(settings.auth_master_secret.encode(), message, hashlib.sha256).hexdigest()
+    return hmac.new(master_secret().encode(), message, hashlib.sha256).hexdigest()
 
 
 def issue_reset_token(user: User) -> str:

@@ -40,6 +40,10 @@ if [ -z "${SESSION_SECRET:-}" ]; then
     export SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
     echo "Generated a local SESSION_SECRET (sessions will not survive a restart)."
 fi
+if [ -z "${AUTH_MASTER_SECRET:-}" ]; then
+    export AUTH_MASTER_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    echo "Generated a local AUTH_MASTER_SECRET (login tokens will not survive a restart)."
+fi
 
 echo ""
 PORT=${PORT:-8000}
