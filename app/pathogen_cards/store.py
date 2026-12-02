@@ -55,14 +55,34 @@ def read_raw(qid: str, commit: str) -> tuple[bytes | None, bytes | None]:
     return _read(ref, fdo_path), _read(ref, card_path)
 
 
+class Pending(Exception):
+    """The branch holds changes nobody committed; a commit now would take them along."""
+
+
 def write(qid: str, card: dict, fdo: dict, message: str, metadata: dict[str, str], indent: int = 1) -> str:
-    """Store both files and commit them in one commit; returns the new commit id."""
+    """Store both files and commit them in one commit; returns the new commit id.
+
+    A lakeFS commit takes every uncommitted change of the branch. So the branch must be clean
+    before the upload (else :class:`Pending`), the caller must hold one lock for all cards, and a
+    failed upload or commit is undone, so that no later commit picks it up.
+    """
     fdo_path, card_path = paths(qid)
     branch = _repo().branch(settings.lakefs_branch)
-    branch.object(card_path).upload(data=dump_card(card, indent), mode="wb", pre_sign=False)
-    branch.object(fdo_path).upload(data=dump_fdo(fdo), mode="wb", pre_sign=False)
-    branch.commit(message=message, metadata=metadata)
-    return branch.head.id
+    pending = [c.path for c in branch.uncommitted(max_amount=5)]
+    if pending:
+        raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
+                      "first, or they would be committed with this change.")
+    try:
+        branch.object(card_path).upload(data=dump_card(card, indent), mode="wb", pre_sign=False)
+        branch.object(fdo_path).upload(data=dump_fdo(fdo), mode="wb", pre_sign=False)
+        return branch.commit(message=message, metadata=metadata).id
+    except Exception:
+        for path in (card_path, fdo_path):
+            try:
+                branch.reset_changes(path_type="object", path=path)
+            except Exception:   # noqa: BLE001 -- keep the first error
+                pass
+        raise
 
 
 def history(qid: str, limit: int = 200) -> list[dict]:

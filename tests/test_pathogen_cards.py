@@ -173,7 +173,8 @@ def test_group_filters(catalog, card):
     records[0].setdefault("context", {}).update(age_min=60, age_max=79, sex="female")
     records[1].setdefault("context", {}).update(age_min=80, age_max=None, population="icu")
     assert ids(age=60) == ids(age=79) == ["ev-0001"]
-    assert ids(age=79.5) == []
+    assert ids(age=79.5) == ["ev-0001"]  # 79 years and a half: still in 60-79
+    assert ids(age=59.9) == [] and ids(age=80) == ["ev-0002"]
     assert ids(age=95) == ["ev-0002"]
     assert ids(sex="female") == ["ev-0001"]
     assert ids(population="icu") == ["ev-0002"]

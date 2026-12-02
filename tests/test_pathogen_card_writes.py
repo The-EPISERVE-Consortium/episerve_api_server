@@ -274,7 +274,7 @@ def test_a_lakefs_error_is_502(lake, monkeypatch):
     qid = create(lake)["qid"]
 
     def broken():
-        raise RuntimeError("down")
+        raise ConnectionError("down")   # lakeFS cannot be reached
 
     monkeypatch.setattr(store, "head", broken)
     assert client.post(f"/pathogen-cards/{qid}/publish", headers=bearer(EDITOR)).status_code == 502
@@ -313,3 +313,48 @@ def test_relevant_issues_keeps_every_error():
               {"severity": "warning", "path": "records/0", "message": "w"}]
     shown, others = actions.relevant_issues(card, Change("update", ["ev-0002"]), issues)
     assert shown == issues[:1] and others == 1
+
+
+def test_header_base_sees_a_changed_title(lake):
+    qid = create(lake)["qid"]
+    base = lake.head
+    client.patch(f"/pathogen-cards/{qid}", json={"display_name": "Other title"}, headers=bearer(EDITOR))
+    stale = client.patch(f"/pathogen-cards/{qid}?base={base}", json={"description": "x"}, headers=bearer(EDITOR))
+    assert stale.status_code == 409 and "title" in stale.json()["detail"]
+
+
+def test_commits_of_different_cards_take_one_lock(lake, monkeypatch):
+    qid = create(lake)["qid"]
+    held = []
+    real = lake.write
+    monkeypatch.setattr(store, "write", lambda *a, **k: held.append(actions._repo_lock.locked()) or real(*a, **k))
+    assert client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "r"},
+                       headers=bearer(EDITOR)).status_code == 200
+    assert held == [True]
+
+
+def test_uncommitted_changes_on_the_branch_are_a_conflict(lake, monkeypatch):
+    qid = create(lake)["qid"]
+
+    def pending(*a, **k):
+        raise store.Pending("The branch has uncommitted changes (x)")
+    monkeypatch.setattr(store, "write", pending)
+    response = client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "r"},
+                           headers=bearer(EDITOR))
+    assert response.status_code == 409 and "uncommitted" in response.json()["detail"]
+
+
+def test_lakefs_errors_and_bugs_are_told_apart(lake, monkeypatch):
+    from lakefs.exceptions import ServerException
+    qid = create(lake)["qid"]
+
+    def lakefs_down(*a, **k):
+        raise ServerException(500, "down")
+
+    def bug(*a, **k):
+        raise KeyError("oops")
+    for fake, code in ((lakefs_down, 502), (bug, 500)):
+        monkeypatch.setattr(store, "write", fake)
+        response = client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "r"},
+                               headers=bearer(EDITOR))
+        assert response.status_code == code, response.text

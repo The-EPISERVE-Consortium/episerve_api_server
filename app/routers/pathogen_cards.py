@@ -6,15 +6,18 @@ Writing (needs the right ``pathogen-cards``): the changes are applied to the car
 """
 
 import json
+import logging
 from typing import Literal
 
 from episerve_specs import load_schema, validate
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
+from lakefs.exceptions import LakeFSException
+from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import require_right
-from app.pathogen_cards import actions, edit
+from app.pathogen_cards import actions, edit, store
 from app.schemas import (
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
     PathogenCardHistoryEntry, PathogenCardReason, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
@@ -22,6 +25,7 @@ from app.schemas import (
 from app.users import User
 
 router = APIRouter(prefix="/pathogen-cards", tags=["pathogen cards"])
+log = logging.getLogger(__name__)
 
 CARD_FILE = "pathogen-card.json"
 _VERSION = Query(None, pattern="^[0-9a-f]{64}$",
@@ -38,10 +42,16 @@ def _number(value) -> float | None:
 
 
 def _in_age_group(context: dict, age: float) -> bool:
-    """A record with an age group (age_min and/or age_max) that contains the age."""
+    """A record with an age group (age_min and/or age_max) that contains the age.
+
+    ``age_max`` is inclusive in years: the group 0-4 holds everyone before their fifth birthday,
+    so 4.5 is in it. A fractional bound (0.5 for six months) is taken as it is.
+    """
     lower, upper = _number(context.get("age_min")), _number(context.get("age_max"))
     if lower is None and upper is None:
         return False
+    if upper is not None and upper.is_integer():
+        return (lower is None or lower <= age) and age < upper + 1
     return (lower is None or lower <= age) and (upper is None or age <= upper)
 
 
@@ -149,7 +159,7 @@ def _run(call):
         return call()
     except edit.NotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
-    except edit.Conflict as e:
+    except (edit.Conflict, store.Pending) as e:
         raise HTTPException(status_code=409, detail=str(e))
     except actions.Invalid as e:
         raise HTTPException(status_code=422, detail={"message": str(e), "issues": e.issues})
@@ -157,8 +167,11 @@ def _run(call):
         raise HTTPException(status_code=422, detail=str(e))
     except HTTPException:
         raise
-    except Exception as e:
+    except (LakeFSException, Urllib3Error, OSError) as e:      # lakeFS refused or cannot be reached
         raise HTTPException(status_code=502, detail=f"lakeFS error: {e}")
+    except Exception:
+        log.exception("pathogen card request failed")
+        raise HTTPException(status_code=500, detail="Internal error; see the server log.")
 
 
 @router.post("", response_model=PathogenCardChange, status_code=201)

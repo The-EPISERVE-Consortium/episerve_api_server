@@ -28,14 +28,29 @@ class _Object:
 class _Repo:
     last = None
 
+    pending: list = []          # paths staged by someone else
+    fail_commit = False
+
     def __init__(self, name, client=None):
-        self.name, self.files, self.commits = name, {}, []
+        self.name, self.files, self.commits, self.reset = name, {}, [], []
         _Repo.last = self
 
     def branch(self, name):
         repo = self
-        return SimpleNamespace(head=SimpleNamespace(id=HEAD), object=lambda p: _Object(repo, p),
-                               commit=lambda message, metadata: repo.commits.append((name, message, metadata)))
+
+        def commit(message, metadata):
+            if repo.fail_commit:
+                raise RuntimeError("lakeFS is down")
+            repo.commits.append((name, message, metadata))
+            return SimpleNamespace(id=HEAD)
+
+        def reset_changes(path_type, path):
+            repo.reset.append((path_type, path))
+            repo.files.pop(path, None)
+
+        return SimpleNamespace(head=SimpleNamespace(id="stale"), object=lambda p: _Object(repo, p), commit=commit,
+                               uncommitted=lambda max_amount=None: iter(SimpleNamespace(path=p) for p in repo.pending),
+                               reset_changes=reset_changes)
 
     def ref(self, ref):
         repo = self
@@ -50,6 +65,8 @@ class _Repo:
 
 @pytest.fixture(autouse=True)
 def fake(monkeypatch):
+    monkeypatch.setattr(_Repo, "pending", [])
+    monkeypatch.setattr(_Repo, "fail_commit", False)
     monkeypatch.setattr(store.lakefs_client, "_client", lambda: None)
     monkeypatch.setattr(store.lakefs, "Repository", _Repo)
     monkeypatch.setattr(store.settings, "lakefs_pathogen_cards_repo", "pathogen-cards")
@@ -69,6 +86,22 @@ def test_write_then_read_and_missing_files():
     assert repo.files[card_path] == '{\n "a": "ä"\n}\n'.encode()
     assert json.loads(repo.files[fdo_path]) == {"b": 1}
     assert _Repo("x").ref(HEAD).object(card_path) and store.read_raw(QID, HEAD) == (None, None)
+
+
+def test_write_refuses_changes_nobody_committed():
+    _Repo.pending = ["05/91/62/Q0591625990785/notes.txt"]
+    with pytest.raises(store.Pending, match="notes.txt"):
+        store.write(QID, {"a": 1}, {"b": 1}, "msg", {})
+    assert _Repo.last.files == {} and _Repo.last.commits == []
+
+
+def test_a_failed_write_is_undone():
+    _Repo.fail_commit = True
+    with pytest.raises(RuntimeError, match="down"):
+        store.write(QID, {"a": 1}, {"b": 1}, "msg", {})
+    repo = _Repo.last
+    fdo_path, card_path = store.paths(QID)
+    assert repo.files == {} and repo.reset == [("object", card_path), ("object", fdo_path)]
 
 
 def test_history_reads_the_commit_metadata():

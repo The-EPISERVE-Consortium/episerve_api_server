@@ -3,8 +3,9 @@
 Every write goes through :func:`change` (or :func:`create`): a request either commits a valid card
 or changes nothing. The rules of a change are in :mod:`app.pathogen_cards.edit`.
 
-Concurrent writes: one lock per card in this process (the API server runs one replica), and a
-check just before the commit that nobody else (e.g. ``lakectl``) changed the card meanwhile.
+Concurrent writes: one lock per card in this process (the API server runs one replica), one lock
+for the commit itself (a lakeFS commit takes every uncommitted file of the branch), and a check just
+before the commit that nobody else (e.g. ``lakectl``) changed the card meanwhile.
 A request may also name the ``base`` version it was prepared from: then a change of the card (or of
 the records the request names) since that version is refused with :class:`Conflict`.
 """
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 
 _guard = threading.Lock()
 _locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+_repo_lock = threading.Lock()
 
 
 class Invalid(EditError):
@@ -63,13 +65,15 @@ def _load(qid: str, commit: str) -> tuple[dict, dict, bytes]:
     return _parse(card_raw, "card"), _parse(fdo_raw, "metadata record"), card_raw
 
 
-def _check_base(qid: str, base: str, current: dict, scope) -> None:
-    """Refuse when the card (``scope='card'``) or the named records changed since ``base``."""
+def _check_base(qid: str, base: str, current: dict, current_fdo: dict, scope) -> None:
+    """Refuse when the card and its metadata record (``scope='card'``) or the named records changed since ``base``."""
     fdo_raw, card_raw = store.read_raw(qid, base)
-    if card_raw is None:
+    if card_raw is None or fdo_raw is None:
         raise Conflict(f"The card is not there at version {base}.")
     then = _parse(card_raw, "card")
     if scope == "card":
+        if _parse(fdo_raw, "metadata record").get("profile") != current_fdo.get("profile"):
+            raise Conflict(f"The title, description or licence changed since version {base}. Download it again.")
         if then != current:
             ids = _changed_ids(then, current)
             raise Conflict(f"The card changed since version {base}"
@@ -108,6 +112,12 @@ def _start_sync() -> str:
 
 
 def _commit(qid: str, card: dict, fdo: dict, change: Change, user, card_raw_read: bytes) -> str:
+    # One commit at a time for all cards: a lakeFS commit takes every uncommitted file of the branch.
+    with _repo_lock:
+        return _commit_locked(qid, card, fdo, change, user, card_raw_read)
+
+
+def _commit_locked(qid: str, card: dict, fdo: dict, change: Change, user, card_raw_read: bytes) -> str:
     # Nobody else (lakectl, the web interface) may have changed the card since it was read.
     _, card_raw_now = store.read_raw(qid, store.head())
     if card_raw_now != card_raw_read:
@@ -170,7 +180,7 @@ def change(qid: str, user, operation: Callable[[dict, dict], tuple[dict, Change]
         head = store.head()
         card, fdo, card_raw = _load(qid, head)
         if base and base != head:
-            _check_base(qid, base, card, scope)
+            _check_base(qid, base, card, fdo, scope)
         card, fdo = copy.deepcopy(card), copy.deepcopy(fdo)
         result = operation(card, fdo)
         if isinstance(result, tuple):
