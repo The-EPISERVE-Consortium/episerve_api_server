@@ -1,0 +1,71 @@
+# Documentation site, built with Zensical (https://zensical.org) from docs/.
+#   pip install -r requirements.txt -r requirements-docs.txt
+#   python scripts/gen_api_reference.py && zensical serve -a localhost:8001
+
+[project]
+site_name = "EPISERVE API server"
+site_description = "REST API and web interface of the EPISERVE epidemiological surveillance platform"
+site_url = "https://the-episerve-consortium.github.io/episerve_api_server/"
+repo_url = "https://github.com/The-EPISERVE-Consortium/episerve_api_server"
+repo_name = "episerve_api_server"
+edit_uri = "edit/main/docs/"
+nav = [
+  { "Home" = "index.md" },
+  { "Using the API" = "using-the-api.md" },
+  { "API reference" = "api-reference.md" },
+  { "Models and runs" = [
+    { "Models and runs" = "model-runs.md" },
+    { "Input and forecast previews" = "forecast-preview.md" },
+  ] },
+  { "Benchmarks" = [
+    { "Benchmarks" = "benchmarks.md" },
+    { "Frozen benchmark definitions" = "benchmark-recovery.md" },
+  ] },
+  { "Pathogen cards" = "pathogen-cards.md" },
+  { "Specs and lineage" = "specs-and-lineage.md" },
+  { "Web interface" = "web-ui.md" },
+  { "Running locally" = "development.md" },
+  { "Operations" = "operations.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "teal"
+toggle.icon = "lucide/moon"
+toggle.name = "Dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "teal"
+toggle.icon = "lucide/sun"
+toggle.name = "Light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight = {}
+pymdownx.inlinehilite = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true

@@ -4,6 +4,13 @@ on:
   push:
     branches:
       - main
+    paths-ignore:      # documentation only: no new image
+      - 'docs/**'
+      - 'zensical.toml'
+      - 'requirements-docs.txt'
+      - 'scripts/gen_api_reference.py'
+      - '.github/workflows/docs.yml'
+      - 'README.md'
     tags:
       - 'v*'
 

@@ -1,0 +1,2 @@
+# to build the documentation: pip install -r requirements.txt -r requirements-docs.txt
+zensical>=0.1.5
