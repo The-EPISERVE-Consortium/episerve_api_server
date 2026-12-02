@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from app import db
 from app.config import settings
 
-RIGHTS = ("runs", "benchmarks", "blackboard", "admin")
+RIGHTS = ("runs", "benchmarks", "blackboard", "pathogen-cards", "admin")
 
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 

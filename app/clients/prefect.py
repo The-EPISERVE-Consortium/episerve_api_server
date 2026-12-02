@@ -82,3 +82,16 @@ def trigger_orchestrator_run() -> dict:
         "prefect_flow_run_id": data["id"],
         "status": data.get("state", {}).get("type", "SCHEDULED"),
     }
+
+
+def trigger_pathogen_card_sync() -> dict:
+    """Start the sync of the pathogen cards into the catalog now, instead of at its next scheduled run."""
+    deployment_id = _deployment_id(settings.prefect_pathogen_card_sync_deployment)
+    url = f"{settings.prefect_api_url}/deployments/{deployment_id}/create_flow_run"
+    response = httpx.post(url, headers=_headers(), content=json.dumps({}))
+    response.raise_for_status()
+    data = response.json()
+    return {
+        "prefect_flow_run_id": data["id"],
+        "status": data.get("state", {}).get("type", "SCHEDULED"),
+    }

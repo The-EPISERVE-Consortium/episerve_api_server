@@ -1,14 +1,25 @@
-"""Pathogen cards: the list comes from the catalog, a card itself from the DOIP server."""
+"""Pathogen cards.
+
+Reading: the list comes from the catalog, a card itself from the DOIP server.
+Writing (needs the right ``pathogen-cards``): the changes are applied to the card in lakeFS by
+:mod:`app.pathogen_cards.actions`, which enforces the review rules, validates and commits.
+"""
 
 import json
 from typing import Literal
 
 from episerve_specs import load_schema, validate
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
-from app.schemas import PathogenCard, PathogenCardDocument, PathogenCardEvidence
+from app.auth import require_right
+from app.pathogen_cards import actions, edit
+from app.schemas import (
+    PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
+    PathogenCardHistoryEntry, PathogenCardReason, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
+)
+from app.users import User
 
 router = APIRouter(prefix="/pathogen-cards", tags=["pathogen cards"])
 
@@ -120,3 +131,150 @@ def get_evidence(
     return {"qid": qid.upper(), "status": _status(document),
             "card_version": card_version if isinstance(card_version, str) else "",
             "version": version, "records": records}
+
+
+# --- writing ---
+
+_writer = require_right("pathogen-cards")
+_QID = Path(pattern="^[Qq][0-9]+$", description="the card's QID")
+_DRY_RUN = Query(False, description="apply and validate, but write nothing; the answer contains the card")
+_BASE = Query(None, pattern="^[0-9a-f]{64}$",
+              description="the version the change was prepared from: refuse it if the card (or the named record) "
+                          "changed since then")
+
+
+def _run(call):
+    """Map the errors of a change to HTTP answers; nothing was written when one is raised."""
+    try:
+        return call()
+    except edit.NotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except edit.Conflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except actions.Invalid as e:
+        raise HTTPException(status_code=422, detail={"message": str(e), "issues": e.issues})
+    except edit.EditError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"lakeFS error: {e}")
+
+
+@router.post("", response_model=PathogenCardChange, status_code=201)
+def create_pathogen_card(request: PathogenCardCreate, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Create a card as a draft. The QID comes from ``name``; every record is numbered and unchecked."""
+    return _run(lambda: actions.create(user, request.name, request.display_name, request.description,
+                                       request.license, request.card, dry_run=dry_run))
+
+
+@router.patch("/{qid}", response_model=PathogenCardChange)
+def update_pathogen_card(qid: str = _QID, fields: dict = Body(..., examples=[{"notes": "…"}]),
+                         base: str | None = _BASE, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Change pathogen, diseases or notes of the card, or display_name, description or license of its entry."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.update_header(c, f, fields),
+                                       base=base, dry_run=dry_run))
+
+
+@router.post("/{qid}/subtypes", response_model=PathogenCardChange)
+def add_subtype(request: PathogenCardSubtype, qid: str = _QID, dry_run: bool = _DRY_RUN,
+                user: User = Depends(_writer)):
+    """Declare a subtype records can name."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.add_subtype(c, request.id, request.name),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.patch("/{qid}/subtypes/{subtype_id}", response_model=PathogenCardChange)
+def rename_subtype(request: PathogenCardSubtypeName, qid: str = _QID, subtype_id: str = Path(...),
+                   dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Change the name of a subtype; its id never changes."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.rename_subtype(c, subtype_id, request.name),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.delete("/{qid}/subtypes/{subtype_id}", response_model=PathogenCardChange)
+def remove_subtype(qid: str = _QID, subtype_id: str = Path(...), dry_run: bool = _DRY_RUN,
+                   user: User = Depends(_writer)):
+    """Remove a subtype that no record uses."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.remove_subtype(c, subtype_id),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.post("/{qid}/records", response_model=PathogenCardChange)
+def add_records(qid: str = _QID, records: dict | list = Body(..., description="one record or a list of records"),
+                dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Add records. The server gives them the next free ids and sets them to unchecked."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.add_records(c, records),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.patch("/{qid}/records/{record_id}", response_model=PathogenCardChange)
+def update_record(qid: str = _QID, record_id: str = Path(...),
+                  patch: dict = Body(..., description="JSON merge patch (RFC 7386); null removes a field"),
+                  base: str | None = _BASE, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Change fields of one record. A record whose content changed becomes unchecked."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.update_record(c, record_id, patch),
+                                       base=base, scope=[record_id], dry_run=dry_run))
+
+
+@router.post("/{qid}/records/{record_id}/exclude", response_model=PathogenCardChange)
+def exclude_record(request: PathogenCardReason, qid: str = _QID, record_id: str = Path(...),
+                   dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Mark a record as not to be used, with the reason. Records are never deleted."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.exclude(c, record_id, request.reason),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.post("/{qid}/records/{record_id}/include", response_model=PathogenCardChange)
+def include_record(qid: str = _QID, record_id: str = Path(...), dry_run: bool = _DRY_RUN,
+                   user: User = Depends(_writer)):
+    """Use an excluded record again; it becomes unchecked."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.include(c, record_id),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.post("/{qid}/review", response_model=PathogenCardChange)
+def review_records(request: PathogenCardReview, qid: str = _QID, base: str | None = _BASE,
+                   dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Mark records as checked (compared with their source) or unchecked."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.review(c, request.records, request.result),
+                                       base=base, scope=request.records, dry_run=dry_run))
+
+
+@router.post("/{qid}/publish", response_model=PathogenCardChange)
+def publish_card(qid: str = _QID, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Release the card for use. Refused while a record that is not excluded is unchecked."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.publish(c), scope=[], dry_run=dry_run))
+
+
+@router.post("/{qid}/withdraw", response_model=PathogenCardChange)
+def withdraw_card(request: PathogenCardReason, qid: str = _QID, dry_run: bool = _DRY_RUN,
+                  user: User = Depends(_writer)):
+    """Set a published card back to draft; the reason goes into the history."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.withdraw(c, request.reason),
+                                       scope=[], dry_run=dry_run))
+
+
+@router.get("/{qid}/document", response_model=PathogenCardStored)
+def get_document(qid: str = _QID, version: str | None = Query(None, pattern="^[0-9a-f]{64}$",
+                                                              description="lakeFS commit (default: the newest)")):
+    """The card and its metadata record as stored, by default at the newest version (which the catalog may
+    not show yet). Use it to edit a card: change the card, then PUT it with ``base`` = ``version``."""
+    return _run(lambda: actions.document(qid, version))
+
+
+@router.put("/{qid}/document", response_model=PathogenCardChange)
+def replace_card(qid: str = _QID, card: dict = Body(..., description="the whole edited card"),
+                 base: str = Query(..., pattern="^[0-9a-f]{64}$", description="the version the card was downloaded at"),
+                 dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Replace the card by an edited copy. Compared with the stored card record by record: new records are
+    numbered, changed ones become unchecked, missing ones are refused; status and version are set by the server."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.replace(c, card),
+                                       base=base, scope="card", dry_run=dry_run))
+
+
+@router.get("/{qid}/history", response_model=list[PathogenCardHistoryEntry])
+def get_history(qid: str = _QID, record: str | None = Query(None, description="only changes of this record"),
+                user: User = Depends(_writer)):
+    """Who changed the card (or one record), when and in which version; newest first."""
+    return _run(lambda: actions.history(qid, record))

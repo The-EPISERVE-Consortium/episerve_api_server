@@ -1,0 +1,292 @@
+"""Writing pathogen cards through the API (lakeFS and Prefect replaced by fakes)."""
+
+import copy
+import hashlib
+import json
+from importlib import resources
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.pathogen_cards import actions, store
+from tests.conftest import ADMIN
+from tests.fakes import bearer, install_users, make_user
+
+client = TestClient(app)
+
+EXAMPLE = json.loads(resources.files("episerve_specs.specs.pathogen_card").joinpath(
+    "examples/invented-pathogen.json").read_text(encoding="utf-8"))
+NAME = "pathogen-card-examplevirus"
+CONTENT = {k: v for k, v in EXAMPLE.items() if k not in ("card", "conformsTo")}
+EDITOR = make_user(2, rights=("pathogen-cards",), email="e@example.org")
+READER = make_user(3, rights=("runs",), email="r@example.org")
+
+
+class FakeLake:
+    """A branch with commits; each commit is a full copy of the files."""
+
+    def __init__(self):
+        self.commits = {"0" * 64: {}}
+        self.order = ["0" * 64]
+        self.messages = {}
+
+    @property
+    def head(self):
+        return self.order[-1]
+
+    def read_raw(self, qid, commit):
+        files = self.commits[commit]
+        fdo_path, card_path = store.paths(qid)
+        return files.get(fdo_path), files.get(card_path)
+
+    def write(self, qid, card, fdo, message, metadata, indent=1):
+        fdo_path, card_path = store.paths(qid)
+        files = {**self.commits[self.head], card_path: store.dump_card(card, indent), fdo_path: store.dump_fdo(fdo)}
+        commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
+        self.commits[commit], self.messages[commit] = files, (message, metadata)
+        self.order.append(commit)
+        return commit
+
+    def card(self, qid, commit=None):
+        return json.loads(self.read_raw(qid, commit or self.head)[1])
+
+    def fdo(self, qid):
+        return json.loads(self.read_raw(qid, self.head)[0])
+
+    def history(self, qid, limit=200):
+        out = []
+        for commit in reversed(self.order[1:]):
+            message, meta = self.messages[commit]
+            if message.startswith(qid):
+                out.append({"version": commit, "at": 0, "message": message, "user": meta["episerve_user"],
+                            "operation": meta["operation"], "records": meta["records"].split(",")})
+        return out
+
+
+@pytest.fixture
+def lake(monkeypatch):
+    fake = FakeLake()
+    monkeypatch.setattr(store, "head", lambda: fake.head)
+    monkeypatch.setattr(store, "read_raw", fake.read_raw)
+    monkeypatch.setattr(store, "write", fake.write)
+    monkeypatch.setattr(store, "history", fake.history)
+    syncs = []
+    monkeypatch.setattr(actions, "_start_sync", lambda: syncs.append(1) or "started")
+    install_users(monkeypatch, ADMIN, EDITOR, READER)
+    fake.syncs = syncs
+    return fake
+
+
+def create(lake, user=EDITOR, **extra):
+    body = {"name": NAME, "display_name": "Pathogen card: Examplevirus", "description": "About it.",
+            "license": "cc-by", "card": CONTENT, **extra}
+    response = client.post("/pathogen-cards", json=body, headers=bearer(user))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_writes_need_the_right(lake):
+    body = {"name": NAME, "display_name": "T", "license": "cc-by", "card": CONTENT}
+    assert client.post("/pathogen-cards", json=body).status_code == 401
+    assert client.post("/pathogen-cards", json=body, headers=bearer(READER)).status_code == 403
+    assert client.post("/pathogen-cards", json=body, headers=bearer(EDITOR)).status_code == 201
+    assert lake.syncs == [1]
+
+
+def test_create_makes_a_numbered_unchecked_draft(lake):
+    answer = create(lake)
+    qid = answer["qid"]
+    assert answer["status"] == "draft" and answer["card_version"] == "0.1.0" and answer["valid"]
+    assert answer["version"] == lake.head and answer["sync"] == "started" and answer["card"] is None
+    card = lake.card(qid)
+    assert all(r["review"] == "unchecked" for r in card["records"]) and card["records"][0]["id"] == "ev-0001"
+    assert lake.fdo(qid)["profile"]["name"] == NAME
+    message, meta = lake.messages[lake.head]
+    assert message.startswith(f"{qid}: create ev-0001") and message.endswith(f"({EDITOR.name})")
+    assert meta["episerve_user_id"] == "2" and meta["operation"] == "create"
+
+
+def test_create_twice_is_a_conflict(lake):
+    create(lake)
+    body = {"name": NAME, "display_name": "T", "license": "cc-by", "card": CONTENT}
+    assert client.post("/pathogen-cards", json=body, headers=bearer(EDITOR)).status_code == 409
+
+
+def test_create_refuses_an_invalid_card_and_writes_nothing(lake):
+    broken = copy.deepcopy(CONTENT)
+    broken["records"][0]["parameter"] = "no_such_parameter"
+    body = {"name": NAME, "display_name": "T", "license": "cc-by", "card": broken}
+    response = client.post("/pathogen-cards", json=body, headers=bearer(EDITOR))
+    assert response.status_code == 422
+    assert any(i["severity"] == "error" for i in response.json()["detail"]["issues"])
+    assert len(lake.order) == 1
+
+
+def test_dry_run_writes_nothing_and_returns_the_card(lake):
+    body = {"name": NAME, "display_name": "T", "license": "cc-by", "card": CONTENT}
+    response = client.post("/pathogen-cards?dry_run=true", json=body, headers=bearer(EDITOR))
+    assert response.status_code == 201 and response.json()["dry_run"] and response.json()["card"]["records"]
+    assert len(lake.order) == 1 and lake.syncs == []
+
+
+def publish_all(lake, qid):
+    ids = [r["id"] for r in lake.card(qid)["records"]]
+    assert client.post(f"/pathogen-cards/{qid}/review", json={"records": ids}, headers=bearer(EDITOR)).status_code == 200
+    response = client.post(f"/pathogen-cards/{qid}/publish", headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_review_then_publish(lake):
+    qid = create(lake)["qid"]
+    refused = client.post(f"/pathogen-cards/{qid}/publish", headers=bearer(EDITOR))
+    assert refused.status_code == 422 and "unchecked" in refused.json()["detail"]
+    answer = publish_all(lake, qid)
+    assert answer["status"] == "published" and answer["status_changed"] == "draft -> published"
+    assert answer["card_version"] == "0.1.1"
+    assert lake.card(qid)["card"]["status"] == "published"
+
+
+def test_adding_to_a_published_card_makes_it_a_draft(lake):
+    qid = create(lake)["qid"]
+    publish_all(lake, qid)
+    record = {k: v for k, v in CONTENT["records"][0].items() if k not in ("id", "review")}
+    response = client.post(f"/pathogen-cards/{qid}/records", json=record, headers=bearer(EDITOR))
+    answer = response.json()
+    n = len(CONTENT["records"])
+    assert response.status_code == 200 and answer["changed"] == [f"ev-{n + 1:04d}"]
+    assert answer["status_changed"] == "published -> draft" and answer["card_version"] == "0.2.0"
+
+
+def test_update_exclude_include(lake):
+    qid = create(lake)["qid"]
+    publish_all(lake, qid)
+    response = client.patch(f"/pathogen-cards/{qid}/records/ev-0001", json={"notes": "Table 2."},
+                            headers=bearer(EDITOR))
+    assert response.status_code == 200 and response.json()["changed"] == ["ev-0001"]
+    record = lake.card(qid)["records"][0]
+    assert record["notes"] == "Table 2." and record["review"] == "unchecked"
+    response = client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "duplicate"},
+                           headers=bearer(EDITOR))
+    assert response.status_code == 200 and "duplicate" in lake.messages[lake.head][0]
+    assert client.post(f"/pathogen-cards/{qid}/publish", headers=bearer(EDITOR)).status_code == 200
+    assert client.post(f"/pathogen-cards/{qid}/records/ev-0001/include", headers=bearer(EDITOR)).json()["status"] \
+        == "draft"
+    assert client.patch(f"/pathogen-cards/{qid}/records/ev-9999", json={"notes": "x"},
+                        headers=bearer(EDITOR)).status_code == 404
+    assert client.patch(f"/pathogen-cards/{qid}/records/ev-0001", json={"review": "checked"},
+                        headers=bearer(EDITOR)).status_code == 422
+
+
+def test_a_change_that_changes_nothing_makes_no_commit(lake):
+    qid = create(lake)["qid"]
+    commits = len(lake.order)
+    value = lake.card(qid)["records"][0]["parameter"]
+    answer = client.patch(f"/pathogen-cards/{qid}/records/ev-0001", json={"parameter": value},
+                          headers=bearer(EDITOR)).json()
+    assert answer["changed"] == [] and answer["sync"] == "not needed" and len(lake.order) == commits
+
+
+def test_header_and_subtypes(lake):
+    qid = create(lake)["qid"]
+    response = client.patch(f"/pathogen-cards/{qid}", json={"notes": "New.", "display_name": "Pathogen card: E"},
+                            headers=bearer(EDITOR))
+    assert response.status_code == 200
+    assert lake.card(qid)["notes"] == "New." and lake.fdo(qid)["profile"]["display_name"] == "Pathogen card: E"
+    assert client.patch(f"/pathogen-cards/{qid}", json={"records": []}, headers=bearer(EDITOR)).status_code == 422
+    assert client.post(f"/pathogen-cards/{qid}/subtypes", json={"id": "zz", "name": "Zed"},
+                       headers=bearer(EDITOR)).status_code == 200
+    assert client.patch(f"/pathogen-cards/{qid}/subtypes/zz", json={"name": "Zed 2"},
+                        headers=bearer(EDITOR)).status_code == 200
+    assert {"id": "zz", "name": "Zed 2"} in lake.card(qid)["subtypes"]
+    assert client.delete(f"/pathogen-cards/{qid}/subtypes/zz", headers=bearer(EDITOR)).status_code == 200
+    assert client.delete(f"/pathogen-cards/{qid}/subtypes/zz", headers=bearer(EDITOR)).status_code == 404
+
+
+def test_unknown_card_is_not_found(lake):
+    assert client.post("/pathogen-cards/Q123/publish", headers=bearer(EDITOR)).status_code == 404
+
+
+def test_replace_needs_a_current_base(lake):
+    qid = create(lake)["qid"]
+    base = lake.head
+    card = lake.card(qid)
+    card["records"][0]["notes"] = "edited by hand"
+    card["records"].append({k: v for k, v in CONTENT["records"][0].items() if k not in ("id", "review")})
+    # someone else changes ev-0002 meanwhile
+    client.patch(f"/pathogen-cards/{qid}/records/ev-0002", json={"notes": "other"}, headers=bearer(EDITOR))
+    stale = client.put(f"/pathogen-cards/{qid}/document?base={base}", json=card, headers=bearer(EDITOR))
+    assert stale.status_code == 409 and "ev-0002" in stale.json()["detail"]
+    card = lake.card(qid)
+    card["records"][0]["notes"] = "edited by hand"
+    card["records"][1]["review"] = "checked"                          # ignored
+    response = client.put(f"/pathogen-cards/{qid}/document?base={lake.head}", json=card, headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    assert response.json()["changed"] == ["ev-0001"]
+    assert lake.card(qid)["records"][1]["review"] == "unchecked"
+    assert client.put(f"/pathogen-cards/{qid}/document", json=card, headers=bearer(EDITOR)).status_code == 422
+
+
+def test_record_base_conflict_only_for_the_named_record(lake):
+    qid = create(lake)["qid"]
+    base = lake.head
+    client.patch(f"/pathogen-cards/{qid}/records/ev-0002", json={"notes": "other"}, headers=bearer(EDITOR))
+    ok = client.patch(f"/pathogen-cards/{qid}/records/ev-0001?base={base}", json={"notes": "x"},
+                      headers=bearer(EDITOR))
+    assert ok.status_code == 200
+    stale = client.patch(f"/pathogen-cards/{qid}/records/ev-0002?base={base}", json={"notes": "y"},
+                         headers=bearer(EDITOR))
+    assert stale.status_code == 409
+
+
+def test_a_change_made_by_hand_meanwhile_is_a_conflict(lake, monkeypatch):
+    qid = create(lake)["qid"]
+    real = lake.read_raw
+    calls = []
+
+    def read_raw(q, commit):      # the second read (just before the commit) sees a hand-made change
+        calls.append(commit)
+        fdo, card = real(q, commit)
+        return (fdo, card + b" ") if len(calls) > 1 else (fdo, card)
+
+    monkeypatch.setattr(store, "read_raw", read_raw)
+    response = client.patch(f"/pathogen-cards/{qid}/records/ev-0001", json={"notes": "x"}, headers=bearer(EDITOR))
+    assert response.status_code == 409
+
+
+def test_withdraw_and_history(lake):
+    qid = create(lake)["qid"]
+    publish_all(lake, qid)
+    assert client.post(f"/pathogen-cards/{qid}/withdraw", json={"reason": " "},
+                       headers=bearer(EDITOR)).status_code == 422
+    answer = client.post(f"/pathogen-cards/{qid}/withdraw", json={"reason": "error found"},
+                         headers=bearer(EDITOR)).json()
+    assert answer["status_changed"] == "published -> draft"
+    history = client.get(f"/pathogen-cards/{qid}/history", headers=bearer(EDITOR)).json()
+    assert [h["operation"] for h in history] == ["withdraw", "publish", "review", "create"]
+    one = client.get(f"/pathogen-cards/{qid}/history?record=ev-0001", headers=bearer(EDITOR)).json()
+    assert [h["operation"] for h in one] == ["review", "create"]
+    assert client.get(f"/pathogen-cards/{qid}/history").status_code == 401
+
+
+def test_a_lakefs_error_is_502(lake, monkeypatch):
+    qid = create(lake)["qid"]
+
+    def broken():
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(store, "head", broken)
+    assert client.post(f"/pathogen-cards/{qid}/publish", headers=bearer(EDITOR)).status_code == 502
+
+
+def test_document_reads_the_head_for_editing(lake):
+    qid = create(lake)["qid"]
+    first = lake.head
+    client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "x"}, headers=bearer(EDITOR))
+    answer = client.get(f"/pathogen-cards/{qid}/document").json()          # no login needed
+    assert answer["version"] == lake.head and answer["card"]["records"][0]["excluded_reason"] == "x"
+    assert answer["fdo"]["profile"]["name"] == NAME
+    old = client.get(f"/pathogen-cards/{qid}/document?version={first}").json()
+    assert old["version"] == first and "excluded_reason" not in old["card"]["records"][0]
+    assert client.get("/pathogen-cards/Q42/document").status_code == 404

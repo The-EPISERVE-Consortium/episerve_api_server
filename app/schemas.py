@@ -1,6 +1,6 @@
 from datetime import date
 from pydantic import BaseModel, Field, model_validator
-from typing import Any
+from typing import Any, Literal
 
 
 class ProcessedDataset(BaseModel):
@@ -70,6 +70,72 @@ class PathogenCardEvidence(BaseModel):
     card_version: str = ""
     version: str = ""
     records: list[dict[str, Any]]
+
+
+class PathogenCardCreate(BaseModel):
+    """A new card: its name gives the QID; the server adds status, version, record ids and the FDO."""
+
+    name: str                            # pathogen-card-<pathogen>, never changes
+    display_name: str                    # the title in the catalog
+    description: str = ""
+    license: str                         # a catalog licence id, e.g. cc-by
+    card: dict[str, Any]                 # pathogen, diseases, subtypes, records, notes
+
+
+class PathogenCardReason(BaseModel):
+    reason: str
+
+
+class PathogenCardReview(BaseModel):
+    records: list[str]
+    result: Literal["checked", "unchecked"] = "checked"
+
+
+class PathogenCardSubtype(BaseModel):
+    id: str
+    name: str
+
+
+class PathogenCardSubtypeName(BaseModel):
+    name: str
+
+
+class PathogenCardChange(BaseModel):
+    """The result of a write: the same ``version``, ``status``, ``valid`` and ``issues`` as a read."""
+
+    qid: str
+    version: str                         # the lakeFS commit with the change (the head, if nothing changed)
+    card_version: str = ""
+    status: str
+    status_changed: str | None = None    # e.g. "published -> draft"
+    operation: str
+    changed: list[str] = []              # ids of the records added or changed ("card", "subtypes" for others)
+    valid: bool
+    issues: list[dict[str, Any]] = []
+    dry_run: bool = False
+    sync: str = ""                       # whether the catalog sync was started
+    card: dict[str, Any] | None = None   # with dry_run: the card as it would be stored
+    fdo: dict[str, Any] | None = None
+
+
+class PathogenCardStored(BaseModel):
+    """A card and its metadata record as stored in lakeFS, for editing."""
+
+    qid: str
+    version: str                         # pass it as base when uploading the edited card
+    status: str
+    card_version: str = ""
+    card: dict[str, Any]
+    fdo: dict[str, Any]
+
+
+class PathogenCardHistoryEntry(BaseModel):
+    version: str
+    at: int                              # Unix time
+    message: str
+    user: str
+    operation: str = ""
+    records: list[str] = []
 
 
 class ConfigCheckRequest(BaseModel):
