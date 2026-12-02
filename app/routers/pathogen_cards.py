@@ -18,6 +18,22 @@ _VERSION = Query(None, pattern="^[0-9a-f]{64}$",
 Parameter = Literal[tuple(load_schema("pathogen-card", "1")["$defs"]["record"]["properties"]["parameter"]["enum"])]
 
 
+Population = Literal[tuple(p for p in load_schema("pathogen-card", "1")["$defs"]["context"]["properties"]
+                            ["population"]["enum"] if p)]
+
+
+def _number(value) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _in_age_group(context: dict, age: float) -> bool:
+    """A record with an age group (age_min and/or age_max) that contains the age."""
+    lower, upper = _number(context.get("age_min")), _number(context.get("age_max"))
+    if lower is None and upper is None:
+        return False
+    return (lower is None or lower <= age) and (upper is None or age <= upper)
+
+
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -77,6 +93,9 @@ def get_evidence(
     qid: str,
     parameter: Parameter | None = None,
     subtype: str | None = Query(None, description="a subtype id of the card, or 'none' for records without one"),
+    age: float | None = Query(None, ge=0, description="only records of an age group that contains this age (years)"),
+    sex: Literal["female", "male"] | None = Query(None, description="only records about this sex"),
+    population: Population | None = Query(None, description="only records about this clinical group, e.g. icu"),
     include_excluded: bool = Query(False, description="also return records marked as not to be used"),
     version: str | None = _VERSION,
 ):
@@ -91,6 +110,12 @@ def get_evidence(
     if subtype:
         wanted = None if subtype == "none" else subtype
         records = [r for r in records if r.get("subtype") == wanted]
+    if age is not None:
+        records = [r for r in records if _in_age_group(_dict(r.get("context")), age)]
+    if sex:
+        records = [r for r in records if _dict(r.get("context")).get("sex") == sex]
+    if population:
+        records = [r for r in records if _dict(r.get("context")).get("population") == population]
     card_version = _dict(document.get("card")).get("card_version")
     return {"qid": qid.upper(), "status": _status(document),
             "card_version": card_version if isinstance(card_version, str) else "",

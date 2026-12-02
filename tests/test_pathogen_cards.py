@@ -168,13 +168,35 @@ def test_evidence_filters(catalog, card):
     assert ids(subtype="a", parameter="reproduction_number") == []
 
 
+def test_group_filters(catalog, card):
+    records = card[0]["records"]
+    records[0].setdefault("context", {}).update(age_min=60, age_max=79, sex="female")
+    records[1].setdefault("context", {}).update(age_min=80, age_max=None, population="icu")
+    assert ids(age=60) == ids(age=79) == ["ev-0001"]
+    assert ids(age=79.5) == []
+    assert ids(age=95) == ["ev-0002"]
+    assert ids(sex="female") == ["ev-0001"]
+    assert ids(population="icu") == ["ev-0002"]
+    assert ids(age=95, population="icu", sex="male") == []
+    for bad in ({"age": -1}, {"sex": "f"}, {"population": "ward"}):
+        assert client.get(f"/pathogen-cards/{QID}/evidence", params=bad).status_code == 422
+
+
+def test_records_without_an_age_group_do_not_match_an_age(catalog, card):
+    for record in card[0]["records"]:
+        record.get("context", {}).pop("age_min", None)
+        record.get("context", {}).pop("age_max", None)
+    assert ids(age=30) == []
+
+
 def test_an_unknown_parameter_is_refused(catalog, card):
     assert client.get(f"/pathogen-cards/{QID}/evidence", params={"parameter": "incubation"}).status_code == 422
 
 
 def test_malformed_records_do_not_break_the_filters(catalog, card):
-    card[0]["records"] = [1, {"id": "x", "parameter": ["p"]}]
-    assert ids() == ["x"]
+    card[0]["records"] = [1, {"id": "x", "parameter": ["p"]}, {"id": "y", "context": {"age_min": "60"}}]
+    assert ids() == ["x", "y"]
+    assert ids(age=60) == []
     card[0]["records"] = {"a": 1}
     card[0]["card"] = []
     assert ids() == []
