@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
 import threading
 from collections import defaultdict
 from typing import Callable
@@ -119,13 +120,35 @@ def _commit(qid: str, card: dict, fdo: dict, change: Change, user, card_raw_read
     return store.write(qid, card, fdo, message, metadata, indent=store.indent_of(card_raw_read))
 
 
+_RECORD_PATH = re.compile(r"^records/(\d+)(/|$)")
+
+
+def relevant_issues(card: dict, change: Change, issues: list[dict]) -> tuple[list[dict], int]:
+    """The issues that concern the change, and the number of other warnings.
+
+    Kept: every error, and the warnings of the records the change touched and of the card itself
+    (paths outside ``records``). The warnings of the other records describe the card as it was;
+    ``GET /pathogen-cards/{qid}`` lists them all.
+    """
+    touched = {i for i, r in enumerate(edit.records(card)) if r.get("id") in set(change.records)}
+    shown, others = [], 0
+    for issue in issues:
+        match = _RECORD_PATH.match(str(issue.get("path", "")))
+        if issue.get("severity") == "error" or not match or int(match.group(1)) in touched:
+            shown.append(issue)
+        else:
+            others += 1
+    return shown, others
+
+
 def _answer(qid, card, fdo, change, version, status_changed, valid, issues, dry_run, sync) -> dict:
+    shown, others = relevant_issues(card, change, issues)
     answer = {
         "qid": qid, "version": version,
         "card_version": edit._dict(card.get("card")).get("card_version", ""),
         "status": edit.status(card), "status_changed": status_changed,
         "operation": change.operation, "changed": change.records,
-        "valid": valid, "issues": issues, "dry_run": dry_run, "sync": sync,
+        "valid": valid, "issues": shown, "other_warnings": others, "dry_run": dry_run, "sync": sync,
     }
     if dry_run:
         answer["card"], answer["fdo"] = card, fdo
@@ -157,7 +180,7 @@ def change(qid: str, user, operation: Callable[[dict, dict], tuple[dict, Change]
         if not result.records:      # nothing to do: no commit, no new version
             return _answer(qid, card, fdo, result, head, None, valid, issues, dry_run, "not needed")
         if not valid:
-            raise Invalid(issues)
+            raise Invalid(relevant_issues(card, result, issues)[0])
         if dry_run:
             return _answer(qid, card, fdo, result, head, status_changed, valid, issues, True, "not started (dry run)")
         version = _commit(qid, card, fdo, result, user, card_raw)

@@ -111,7 +111,8 @@ class PathogenCardChange(BaseModel):
     operation: str
     changed: list[str] = []              # ids of the records added or changed ("card", "subtypes" for others)
     valid: bool
-    issues: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []    # errors, and the warnings of the card and of the records changed
+    other_warnings: int = 0              # warnings of the other records (all listed by GET /pathogen-cards/{qid})
     dry_run: bool = False
     sync: str = ""                       # whether the catalog sync was started
     card: dict[str, Any] | None = None   # with dry_run: the card as it would be stored

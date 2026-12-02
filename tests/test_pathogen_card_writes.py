@@ -290,3 +290,26 @@ def test_document_reads_the_head_for_editing(lake):
     old = client.get(f"/pathogen-cards/{qid}/document?version={first}").json()
     assert old["version"] == first and "excluded_reason" not in old["card"]["records"][0]
     assert client.get("/pathogen-cards/Q42/document").status_code == 404
+
+
+def test_a_change_lists_only_its_own_warnings(lake, monkeypatch):
+    qid = create(lake)["qid"]
+    issues = [{"severity": "warning", "path": "records/0", "message": "missing: uncertainty"},
+              {"severity": "warning", "path": "records/1/summary", "message": "missing: sample size"},
+              {"severity": "warning", "path": "records/9", "message": "other"},
+              {"severity": "warning", "path": "", "message": "card-level"},
+              {"severity": "warning", "path": "fdo:profile", "message": "fdo-level"}]
+    monkeypatch.setattr(actions, "_validate", lambda card, fdo: (True, issues))
+    answer = client.patch(f"/pathogen-cards/{qid}/records/ev-0002", json={"notes": "x"},
+                          headers=bearer(EDITOR)).json()
+    assert [i["message"] for i in answer["issues"]] == ["missing: sample size", "card-level", "fdo-level"]
+    assert answer["other_warnings"] == 2
+
+
+def test_relevant_issues_keeps_every_error():
+    from app.pathogen_cards.edit import Change
+    card = {"records": [{"id": "ev-0001"}, {"id": "ev-0002"}]}
+    issues = [{"severity": "error", "path": "records/0/unit", "message": "e"},
+              {"severity": "warning", "path": "records/0", "message": "w"}]
+    shown, others = actions.relevant_issues(card, Change("update", ["ev-0002"]), issues)
+    assert shown == issues[:1] and others == 1
