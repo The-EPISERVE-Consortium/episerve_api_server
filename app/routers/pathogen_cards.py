@@ -110,7 +110,7 @@ def get_pathogen_card(qid: str, version: str | None = _VERSION):
     entry, document, version = _read(qid, version)
     result = validate(document, spec="pathogen-card").to_dict()
     return {**entry, "status": _status(document), "version": version, "card": document,
-            "valid": result["valid"], "issues": result["issues"]}
+            "valid": result["valid"], "issues": result["issues"], "categories": CATEGORIES}
 
 
 @router.get("/{qid}/evidence", response_model=PathogenCardEvidence)

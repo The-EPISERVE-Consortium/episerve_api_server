@@ -247,3 +247,4 @@ def test_category_filter_and_the_categories(catalog, card):
     categories = client.get(f"/pathogen-cards/{QID}/evidence").json()["categories"]
     assert [c["id"] for c in categories] == ["transmission", "infection_course", "clinical_course", "severity"]
     assert "incubation_period" in categories[1]["parameters"] and categories[3]["grepi_class"] == "Severity"
+    assert client.get(f"/pathogen-cards/{QID}").json()["categories"] == categories

@@ -24,7 +24,7 @@ sync flow `sync-ckan-with-lakefs-pathogen-cards` copies the cards into CKAN (gro
 | Endpoint | What it returns |
 |---|---|
 | `GET /pathogen-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
-| `GET /pathogen-cards/{qid}?version=` | one card, read through DOIP, with its validation result |
+| `GET /pathogen-cards/{qid}?version=` | one card, read through DOIP, with its validation result and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/evidence` | its records in use, with filters `parameter`, `category`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded` (also excluded and superseded records), `version`; and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing |
 

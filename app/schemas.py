@@ -62,6 +62,7 @@ class PathogenCardDocument(PathogenCard):
     card: dict[str, Any]
     valid: bool
     issues: list[dict[str, Any]] = []
+    categories: list[dict[str, Any]] = []    # the parameter categories, in display order
 
 
 class PathogenCardEvidence(BaseModel):
