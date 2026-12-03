@@ -289,3 +289,37 @@ def test_bump():
     assert edit.bump("0.1.0", minor=True) == "0.2.0"
     assert edit.bump("0.1.9", minor=False) == "0.1.10"
     assert edit.bump(None, minor=False) == "0.1.0"
+
+
+# --- superseded records ---
+
+def test_supersede_and_include():
+    card = published()
+    change = edit.supersede(card, "ev-0002", " ev-0001 ")
+    assert change.records == ["ev-0002"] and "ev-0001" in change.note
+    record = card["records"][1]
+    assert record["superseded_by"] == "ev-0001" and record["review"] == "checked"
+    assert edit.supersede(card, "ev-0002", "ev-0001").records == []
+    with pytest.raises(edit.NotFound):
+        edit.supersede(card, "ev-0002", "ev-9999")
+    with pytest.raises(edit.EditError):
+        edit.supersede(card, "ev-0002", " ")
+    assert edit.include(card, "ev-0002").records == ["ev-0002"]
+    assert "superseded_by" not in record and record["review"] == "unchecked"
+
+
+def test_a_record_is_either_excluded_or_superseded():
+    card = published()
+    edit.exclude(card, "ev-0002", "ambiguous")
+    edit.supersede(card, "ev-0002", "ev-0001")
+    assert "excluded_reason" not in card["records"][1]
+    edit.exclude(card, "ev-0002", "ambiguous")
+    assert "superseded_by" not in card["records"][1]
+
+
+def test_superseded_records_do_not_keep_a_card_from_being_published():
+    card = published()
+    card["card"]["status"] = "draft"
+    card["records"][1].update(review="unchecked", superseded_by="ev-0001")
+    assert edit.unchecked(card) == []
+    assert edit.publish(card).status == "published"

@@ -231,3 +231,19 @@ def test_fetch_component_server_error(monkeypatch):
     monkeypatch.setattr(doip.requests, "get", lambda *a, **k: Response(500))
     with pytest.raises(requests.HTTPError):
         doip.fetch_component(QID, "pathogen-card.json")
+
+
+def test_superseded_records_are_left_out_by_default(catalog, card):
+    card[0]["records"][1]["superseded_by"] = "ev-0001"
+    assert ids() == ["ev-0001"]
+    assert ids(include_excluded=True) == ["ev-0001", "ev-0002", "ev-0003"]
+
+
+def test_category_filter_and_the_categories(catalog, card):
+    assert ids(category="transmission") == ["ev-0002"]
+    assert ids(category="infection_course") == ["ev-0001"]
+    assert ids(category="severity") == []
+    assert client.get(f"/pathogen-cards/{QID}/evidence", params={"category": "delays"}).status_code == 422
+    categories = client.get(f"/pathogen-cards/{QID}/evidence").json()["categories"]
+    assert [c["id"] for c in categories] == ["transmission", "infection_course", "clinical_course", "severity"]
+    assert "incubation_period" in categories[1]["parameters"] and categories[3]["grepi_class"] == "Severity"

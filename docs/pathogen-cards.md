@@ -25,11 +25,16 @@ sync flow `sync-ckan-with-lakefs-pathogen-cards` copies the cards into CKAN (gro
 |---|---|
 | `GET /pathogen-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
 | `GET /pathogen-cards/{qid}?version=` | one card, read through DOIP, with its validation result |
-| `GET /pathogen-cards/{qid}/evidence` | its records, with filters `parameter`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded`, `version` |
+| `GET /pathogen-cards/{qid}/evidence` | its records in use, with filters `parameter`, `category`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded` (also excluded and superseded records), `version`; and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing |
 
 These need no login. `age` selects records of an age group (`context.age_min`..`age_max`) that
 contains it. `age_max` is inclusive in whole years: the group 0–4 contains 4.5.
+
+`category` is one of `transmission`, `infection_course`, `clinical_course` and `severity`. The
+category follows from the parameter (spec `pathogen-card`, since `episerve_specs` 0.12.0); the
+evidence answer lists them in display order under `categories`, each with its `label`,
+`grepi_class` (the parameter class of WHO grEPI) and `parameters`.
 
 ## Changing
 
@@ -39,7 +44,7 @@ the head of `main`, then the same rules (`app/pathogen_cards/edit.py`):
 
 - new records get the next free `ev-NNNN` id; ids are never reused or renumbered;
 - a new record, and a record whose content changed, becomes `unchecked`;
-- a card with an unchecked record that is not excluded becomes `draft`;
+- a card with an unchecked record in use (neither excluded nor superseded) becomes `draft`;
 - `card_version` goes up: the minor number when records were added, the patch number otherwise;
   a review alone leaves it;
 - `kernel.modified` of the FDO is set to the time of the change.
@@ -51,6 +56,13 @@ lakeFS commit whose metadata records the user (`episerve_user`, `episerve_user_i
 
 `?dry_run=true` applies and validates the change but writes nothing; the answer then also
 contains the resulting `card` and `fdo`.
+
+Records are never deleted. A record that must not be used is excluded (`exclude`, with a
+reason). A record that reports the same estimate from the same data as another one, e.g. a
+preprint and its journal paper, is superseded (`supersede` with `{"by": "ev-0140"}`): it keeps its
+review mark and stays in the card, but is no longer used. `include` undoes both, and the
+record becomes unchecked. The validation warns about records that probably repeat an earlier
+one; the warning appears in `issues` when the repeating record is added.
 
 The answer of every change has `version` (the new commit), `card_version`, `status`,
 `status_changed` (e.g. `published -> draft`), `changed` (the ids touched), `valid`, `issues`,

@@ -70,6 +70,7 @@ class PathogenCardEvidence(BaseModel):
     card_version: str = ""
     version: str = ""
     records: list[dict[str, Any]]
+    categories: list[dict[str, Any]] = []    # the parameter categories, in display order
 
 
 class PathogenCardCreate(BaseModel):
@@ -84,6 +85,10 @@ class PathogenCardCreate(BaseModel):
 
 class PathogenCardReason(BaseModel):
     reason: str
+
+
+class PathogenCardSupersede(BaseModel):
+    by: str                              # the id of the record that replaces it
 
 
 class PathogenCardReview(BaseModel):

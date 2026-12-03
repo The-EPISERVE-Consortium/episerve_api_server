@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Literal
 
-from episerve_specs import load_schema, validate
+from episerve_specs import PATHOGEN_CARD_CATEGORIES, load_schema, parameter_category, validate
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
@@ -20,7 +20,7 @@ from app.auth import require_right
 from app.pathogen_cards import actions, edit, store
 from app.schemas import (
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
-    PathogenCardHistoryEntry, PathogenCardReason, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
+    PathogenCardHistoryEntry, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
 )
 from app.users import User
 
@@ -32,6 +32,10 @@ _VERSION = Query(None, pattern="^[0-9a-f]{64}$",
                  description="lakeFS commit to read the card at (default: the one the catalog links to)")
 Parameter = Literal[tuple(load_schema("pathogen-card", "1")["$defs"]["record"]["properties"]["parameter"]["enum"])]
 
+
+Category = Literal[tuple(c[0] for c in PATHOGEN_CARD_CATEGORIES)]
+CATEGORIES = [{"id": c, "label": label, "grepi_class": grepi, "parameters": list(names)}
+              for c, label, grepi, names in PATHOGEN_CARD_CATEGORIES]
 
 Population = Literal[tuple(p for p in load_schema("pathogen-card", "1")["$defs"]["context"]["properties"]
                             ["population"]["enum"] if p)]
@@ -113,11 +117,12 @@ def get_pathogen_card(qid: str, version: str | None = _VERSION):
 def get_evidence(
     qid: str,
     parameter: Parameter | None = None,
+    category: Category | None = Query(None, description="only records of parameters of this category"),
     subtype: str | None = Query(None, description="a subtype id of the card, or 'none' for records without one"),
     age: float | None = Query(None, ge=0, description="only records of an age group that contains this age (years)"),
     sex: Literal["female", "male"] | None = Query(None, description="only records about this sex"),
     population: Population | None = Query(None, description="only records about this clinical group, e.g. icu"),
-    include_excluded: bool = Query(False, description="also return records marked as not to be used"),
+    include_excluded: bool = Query(False, description="also return records that are not used (excluded or superseded)"),
     version: str | None = _VERSION,
 ):
     """The estimates of a card, each with its source. Check ``status``: a draft has not been reviewed."""
@@ -125,9 +130,11 @@ def get_evidence(
     records = document.get("records")
     records = [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
     if not include_excluded:
-        records = [r for r in records if not r.get("excluded_reason")]
+        records = [r for r in records if not edit.set_aside(r)]
     if parameter:
         records = [r for r in records if r.get("parameter") == parameter]
+    if category:
+        records = [r for r in records if parameter_category(r.get("parameter")) == category]
     if subtype:
         wanted = None if subtype == "none" else subtype
         records = [r for r in records if r.get("subtype") == wanted]
@@ -140,7 +147,7 @@ def get_evidence(
     card_version = _dict(document.get("card")).get("card_version")
     return {"qid": qid.upper(), "status": _status(document),
             "card_version": card_version if isinstance(card_version, str) else "",
-            "version": version, "records": records}
+            "version": version, "records": records, "categories": CATEGORIES}
 
 
 # --- writing ---
@@ -238,10 +245,19 @@ def exclude_record(request: PathogenCardReason, qid: str = _QID, record_id: str 
                                        scope=[], dry_run=dry_run))
 
 
+@router.post("/{qid}/records/{record_id}/supersede", response_model=PathogenCardChange)
+def supersede_record(request: PathogenCardSupersede, qid: str = _QID, record_id: str = Path(...),
+                     dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Mark a record as replaced by another record (``by``) with the same estimate from the same data, e.g. a
+    preprint by its journal paper. The record stays in the card but is not used. Records are never deleted."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: edit.supersede(c, record_id, request.by),
+                                       scope=[], dry_run=dry_run))
+
+
 @router.post("/{qid}/records/{record_id}/include", response_model=PathogenCardChange)
 def include_record(qid: str = _QID, record_id: str = Path(...), dry_run: bool = _DRY_RUN,
                    user: User = Depends(_writer)):
-    """Use an excluded record again; it becomes unchecked."""
+    """Use an excluded or superseded record again; it becomes unchecked."""
     return _run(lambda: actions.change(qid, user, lambda c, f: edit.include(c, record_id),
                                        scope=[], dry_run=dry_run))
 
@@ -256,7 +272,7 @@ def review_records(request: PathogenCardReview, qid: str = _QID, base: str | Non
 
 @router.post("/{qid}/publish", response_model=PathogenCardChange)
 def publish_card(qid: str = _QID, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
-    """Release the card for use. Refused while a record that is not excluded is unchecked."""
+    """Release the card for use. Refused while a record in use (not excluded or superseded) is unchecked."""
     return _run(lambda: actions.change(qid, user, lambda c, f: edit.publish(c), scope=[], dry_run=dry_run))
 
 

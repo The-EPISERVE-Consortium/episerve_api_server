@@ -358,3 +358,23 @@ def test_lakefs_errors_and_bugs_are_told_apart(lake, monkeypatch):
         response = client.post(f"/pathogen-cards/{qid}/records/ev-0001/exclude", json={"reason": "r"},
                                headers=bearer(EDITOR))
         assert response.status_code == code, response.text
+
+
+def test_supersede(lake):
+    qid = create(lake)["qid"]
+    record = {k: v for k, v in CONTENT["records"][0].items() if k not in ("id", "review")}
+    new_id = client.post(f"/pathogen-cards/{qid}/records", json=record, headers=bearer(EDITOR)).json()["changed"][0]
+    response = client.post(f"/pathogen-cards/{qid}/records/ev-0001/supersede", json={"by": new_id},
+                           headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    assert lake.card(qid)["records"][0]["superseded_by"] == new_id
+    assert f"superseded by {new_id}" in lake.messages[lake.head][0]
+    # another parameter: refused by the validation, nothing written
+    head = lake.head
+    response = client.post(f"/pathogen-cards/{qid}/records/{new_id}/supersede", json={"by": "ev-0002"},
+                           headers=bearer(EDITOR))
+    assert response.status_code == 422 and lake.head == head
+    assert client.post(f"/pathogen-cards/{qid}/records/ev-0001/supersede", json={"by": "ev-0009"},
+                       headers=bearer(EDITOR)).status_code == 404
+    assert client.post(f"/pathogen-cards/{qid}/records/ev-0001/supersede", json={"by": new_id},
+                       headers=bearer(READER)).status_code == 403

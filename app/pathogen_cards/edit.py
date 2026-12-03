@@ -93,10 +93,15 @@ def status(document: dict) -> str:
     return "published" if _dict(document.get("card")).get("status") == "published" else "draft"
 
 
+def set_aside(record: dict) -> bool:
+    """Excluded or superseded: the record stays in the card but is not used."""
+    return bool(record.get("excluded_reason") or record.get("superseded_by"))
+
+
 def unchecked(document: dict) -> list[str]:
-    """Ids of the records that are neither checked nor excluded: they keep a card from being published."""
+    """Ids of the records that are unchecked and in use: they keep a card from being published."""
     return [str(r.get("id")) for r in records(document)
-            if not r.get("excluded_reason") and r.get("review") != "checked"]
+            if not set_aside(r) and r.get("review") != "checked"]
 
 
 def merge_patch(target, patch):
@@ -179,15 +184,35 @@ def exclude(document: dict, record_id: str, reason: str) -> Change:
     if record.get("excluded_reason") == reason.strip():
         return Change("exclude", [])
     record["excluded_reason"] = reason.strip()
+    record.pop("superseded_by", None)                 # a record is either excluded or superseded
     return Change("exclude", [record_id], note=reason.strip())
 
 
-def include(document: dict, record_id: str) -> Change:
-    """Use an excluded record again; it becomes unchecked, because it has to be looked at again."""
+def supersede(document: dict, record_id: str, by: str) -> Change:
+    """Mark a record as replaced by another record with the same estimate from the same data.
+
+    The record stays in the card and keeps its review mark; like an excluded record it is not
+    used. Whether ``by`` is a used record of the same parameter is checked by the validation.
+    """
+    if not isinstance(by, str) or not by.strip():
+        raise EditError("Name the record that replaces this one.")
+    by = by.strip()
     record = find_record(document, record_id)
-    if not record.get("excluded_reason"):
+    find_record(document, by)
+    if record.get("superseded_by") == by:
+        return Change("supersede", [])
+    record["superseded_by"] = by
+    record.pop("excluded_reason", None)
+    return Change("supersede", [record_id], note=f"superseded by {by}")
+
+
+def include(document: dict, record_id: str) -> Change:
+    """Use an excluded or superseded record again; it becomes unchecked, because it has to be looked at again."""
+    record = find_record(document, record_id)
+    if not set_aside(record):
         return Change("include", [])
     record.pop("excluded_reason", None)
+    record.pop("superseded_by", None)
     record["review"] = "unchecked"
     return Change("include", [record_id])
 
@@ -268,7 +293,7 @@ def publish(document: dict) -> Change:
     open_records = unchecked(document)
     if open_records:
         raise EditError(f"{len(open_records)} record(s) are unchecked: {', '.join(open_records[:10])}"
-                        f"{' …' if len(open_records) > 10 else ''}. Check or exclude them first.")
+                        f"{' …' if len(open_records) > 10 else ''}. Check, exclude or supersede them first.")
     if status(document) == "published":
         return Change("publish", [])
     return Change("publish", ["card"], status="published")
