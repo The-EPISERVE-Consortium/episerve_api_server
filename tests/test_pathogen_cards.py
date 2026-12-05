@@ -117,7 +117,7 @@ def test_status_and_summary_come_from_the_version_read(catalog, card):
     assert card[1][0][2] == "c" * 64
 
 
-@pytest.mark.parametrize("suffix", ["", "/evidence"])
+@pytest.mark.parametrize("suffix", ["", "/evidence", "/model-parameters", "/model-parameters/seir"])
 def test_unknown_card_or_version_is_404(catalog, card, suffix):
     assert client.get(f"/pathogen-cards/Q999{suffix}").status_code == 404
     assert client.get(f"/pathogen-cards/{QID}{suffix}", params={"version": OTHER}).status_code == 404
@@ -126,7 +126,7 @@ def test_unknown_card_or_version_is_404(catalog, card, suffix):
 
 def test_a_restricted_card_is_not_served(catalog, card):
     catalog[0][0]["extras"].append({"key": "access", "value": "restricted"})
-    for suffix in ("", "/evidence"):
+    for suffix in ("", "/evidence", "/model-parameters", "/model-parameters/seir"):
         assert client.get(f"/pathogen-cards/{QID}{suffix}").status_code == 403
     assert card[1] == []
 
@@ -134,7 +134,7 @@ def test_a_restricted_card_is_not_served(catalog, card):
 @pytest.mark.parametrize("content", [b"not json", b"[1]", b"\xff"])
 def test_an_unreadable_card_is_502(catalog, monkeypatch, content):
     monkeypatch.setattr(router.doip_client, "fetch_component", lambda *a, **k: content)
-    for suffix in ("", "/evidence"):
+    for suffix in ("", "/evidence", "/model-parameters", "/model-parameters/seir"):
         assert client.get(f"/pathogen-cards/{QID}{suffix}").status_code == 502
 
 
@@ -248,3 +248,49 @@ def test_category_filter_and_the_categories(catalog, card):
     assert [c["id"] for c in categories] == ["transmission", "infection_course", "clinical_course", "severity"]
     assert "incubation_period" in categories[1]["parameters"] and categories[3]["grepi_class"] == "Severity"
     assert client.get(f"/pathogen-cards/{QID}").json()["categories"] == categories
+
+
+# ── model parameters ──────────────────────────────────────────────────────────
+
+def test_model_parameter_overview_lists_formalisms_and_readiness(catalog, card):
+    body = client.get(f"/pathogen-cards/{QID.lower()}/model-parameters").json()
+    assert body["qid"] == QID and body["version"] == COMMIT and body["status"] == "published"
+    assert [f["formalism"] for f in body["formalisms"]] == ["sir", "seir"]
+    sir = body["formalisms"][0]
+    assert sir["url"] == f"/pathogen-cards/{QID}/model-parameters/sir" and sir["rules"]
+    assert [i["symbol"] for i in sir["inputs"]] == ["R0", "D_I"]
+    assert [r["name"] for r in sir["rates"]] == ["beta", "gamma"]
+    none = next(s for s in sir["subtypes"] if s["subtype"] == "none")
+    assert none["ready"] == ["reproduction_number"] and none["missing"] == ["infectious_period"]
+
+
+def test_model_parameters_of_a_formalism(catalog, card):
+    body = client.get(f"/pathogen-cards/{QID}/model-parameters/seir", params={"subtype": "none"}).json()
+    assert body["formalism"] == "seir" and body["version"] == COMMIT
+    [result] = body["subtypes"]
+    r0 = result["parameters"][0]
+    assert (r0["parameter"], r0["status"], r0["suggestion"], r0["value"]) == (
+        "reproduction_number", "ready_from_evidence", "ev-0002", 1.8)
+    assert r0["candidates"][0]["record"]["id"] == "ev-0002"
+    assert result["derived"] == {"beta": None, "sigma": None, "gamma": None}
+    assert result["unused"] == []                   # ev-0003 is excluded
+    every = client.get(f"/pathogen-cards/{QID}/model-parameters/seir").json()
+    assert [s["subtype"] for s in every["subtypes"]] == ["a", "none"]
+
+
+def test_model_parameters_read_the_card_at_a_version(catalog, card):
+    body = client.get(f"/pathogen-cards/{QID}/model-parameters/sir", params={"version": "c" * 64}).json()
+    assert body["version"] == "c" * 64 and card[1] == [(QID, "pathogen-card.json", "c" * 64)]
+
+
+def test_unknown_formalism_is_404_and_names_the_known_ones(catalog, card):
+    response = client.get(f"/pathogen-cards/{QID}/model-parameters/xyz")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "unknown formalism 'xyz'; known: sir, seir"
+    assert card[1] == []
+
+
+def test_unknown_subtype_is_422_and_names_the_known_ones(catalog, card):
+    response = client.get(f"/pathogen-cards/{QID}/model-parameters/seir", params={"subtype": "delta"})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "unknown subtype 'delta'; the card has: a, none"

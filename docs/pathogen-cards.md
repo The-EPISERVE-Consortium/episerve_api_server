@@ -26,6 +26,8 @@ sync flow `sync-ckan-with-lakefs-pathogen-cards` copies the cards into CKAN (gro
 | `GET /pathogen-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
 | `GET /pathogen-cards/{qid}?version=` | one card, read through DOIP, with its validation result and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/evidence` | its records in use, with filters `parameter`, `category`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded` (also excluded and superseded records), `version`; and the parameter `categories` |
+| `GET /pathogen-cards/{qid}/model-parameters?version=` | which models the card can feed: each formalism, its inputs and, per subtype, which are ready (see below) |
+| `GET /pathogen-cards/{qid}/model-parameters/{formalism}?subtype=&version=` | the inputs of a formalism from the card, per subtype |
 | `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing |
 
 These need no login. `age` selects records of an age group (`context.age_min`..`age_max`) that
@@ -35,6 +37,57 @@ contains it. `age_max` is inclusive in whole years: the group 0–4 contains 4.5
 category follows from the parameter (spec `pathogen-card`, since `episerve_specs` 0.12.0); the
 evidence answer lists them in display order under `categories`, each with its `label`,
 `grepi_class` (the parameter class of WHO grEPI) and `parameters`.
+
+## Model parameters
+
+A compartmental model needs a few numbers from a card: for example SEIR needs the basic
+reproduction number R0, the latent period D_E and the infectious period D_I. The two
+`model-parameters` endpoints show which records of a card can supply them
+(`app/pathogen_cards/model_parameters.py`). They are computed from the card on every request
+and nothing is stored, so the answer for the same `version` is always the same.
+
+| Formalism | Inputs (means) | Rates |
+|---|---|---|
+| `sir` | R0 (`reproduction_number`, `basic`), D_I (`infectious_period`, days) | β = R0 / D_I, γ = 1 / D_I |
+| `seir` | R0, D_E (`latent_period`, days), D_I | β = R0 / D_I, σ = 1 / D_E, γ = 1 / D_I |
+
+`GET …/model-parameters` lists the formalisms with their inputs, rates and the `url` of each,
+and per subtype which inputs are `ready`, `missing`, `ambiguous` or `invalid` (`complete`: all
+ready).
+
+`GET …/model-parameters/{formalism}` answers per subtype (`?subtype=` for one; `none` for the
+records without a subtype). For each input it lists the `candidates`: the records of that
+parameter and subtype in use, each with its `value` (the mean in the unit of the input), whether
+it is `usable`, the `problems` that prevent it and `warnings`. The input's `status`:
+
+| Status | Meaning |
+|---|---|
+| `ready_from_evidence` | exactly one record can be used; it is the `suggestion`, with its `value` |
+| `ambiguous` | several records can be used; the user chooses one. Records are never averaged |
+| `invalid` | there are records, but none can be used (see their `problems`) |
+| `missing` | the card has no record of this parameter for the subtype |
+
+The rules:
+
+- only records in use (neither excluded nor superseded), and only of the subtype asked for: no
+  falling back to `ancestral` or between `beta`, `gamma` and `beta-gamma`;
+- only a mean; a record with only a median is not used;
+- R0 only from a record with `reproduction_type: basic`;
+- the unit must be the input's (`%` becomes a proportion); a duration must be greater than 0, a
+  value finite and not negative;
+- warnings for a record that is unchecked or lacks location or study dates; for the subtype, when
+  suggestions come from the same data (`data_group`) or from different studies.
+
+`derived` holds the rates computed from the suggestions, `null` while an input has none.
+`unused` lists the subtype's other records in use (e.g. incubation period), which the
+formalism does not take. `rules` is the version of these rules; it goes up when a rule
+changes, because the same card version may then give a different answer. An unknown formalism
+is `404`, an unknown subtype `422`; both answers name the known ones.
+
+From these values to a model's `config.json`: the model card links its parameters to card
+parameters (`pathogenParameter`, see `GET /models`); the remaining settings (population,
+initial states, days, replicates) come from the user, and `POST /models/{model}/check-config`
+checks the result.
 
 ## Changing
 

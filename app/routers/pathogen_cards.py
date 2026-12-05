@@ -17,10 +17,10 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import require_right
-from app.pathogen_cards import actions, edit, store
+from app.pathogen_cards import actions, edit, model_parameters, store
 from app.schemas import (
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
-    PathogenCardHistoryEntry, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
+    PathogenCardHistoryEntry, PathogenCardModelOverview, PathogenCardModelParameters, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
 )
 from app.users import User
 
@@ -148,6 +148,48 @@ def get_evidence(
     return {"qid": qid.upper(), "status": _status(document),
             "card_version": card_version if isinstance(card_version, str) else "",
             "version": version, "records": records, "categories": CATEGORIES}
+
+
+def _card_at(qid: str, document: dict, version: str) -> dict:
+    card_version = _dict(document.get("card")).get("card_version")
+    return {"qid": qid.upper(), "status": _status(document),
+            "card_version": card_version if isinstance(card_version, str) else "", "version": version}
+
+
+@router.get("/{qid}/model-parameters", response_model=PathogenCardModelOverview)
+def get_model_parameter_overview(qid: str, version: str | None = _VERSION):
+    """Which models the card can feed: each formalism, the inputs it needs and, per subtype, which are ready.
+
+    Computed from the card at ``version`` on every request; nothing is stored.
+    """
+    _, document, version = _read(qid, version)
+    formalisms = [{**f, "url": f"/pathogen-cards/{qid.upper()}/model-parameters/{f['formalism']}"}
+                  for f in model_parameters.overview(document)]
+    return {**_card_at(qid, document, version), "formalisms": formalisms}
+
+
+@router.get("/{qid}/model-parameters/{formalism}", response_model=PathogenCardModelParameters)
+def get_model_parameters(
+    qid: str,
+    formalism: str = Path(description=f"one of: {', '.join(model_parameters.FORMALISMS)}"),
+    subtype: str | None = Query(None, description="a subtype id of the card, or 'none' for records without one; "
+                                                  "default: every subtype"),
+    version: str | None = _VERSION,
+):
+    """The inputs of a formalism from the card: per subtype and input, the records that could fill it,
+    its status, a suggestion when exactly one record can, warnings, and the rates derived from the
+    suggestions. Nothing is averaged or chosen when there is a choice. Check ``status``: a draft has
+    not been reviewed; ``rules`` is the version of the selection rules.
+    """
+    if formalism not in model_parameters.FORMALISMS:
+        raise HTTPException(status_code=404, detail=f"unknown formalism '{formalism}'; "
+                                                    f"known: {', '.join(model_parameters.FORMALISMS)}")
+    _, document, version = _read(qid, version)
+    try:
+        result = model_parameters.for_formalism(document, formalism, subtype)
+    except model_parameters.UnknownSubtype as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {**_card_at(qid, document, version), **result}
 
 
 # --- writing ---

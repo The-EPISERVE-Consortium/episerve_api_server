@@ -74,6 +74,87 @@ class PathogenCardEvidence(BaseModel):
     categories: list[dict[str, Any]] = []    # the parameter categories, in display order
 
 
+class ModelInput(BaseModel):
+    """A card parameter a formalism needs."""
+
+    parameter: str
+    symbol: str                          # e.g. R0, D_E
+    statistic: Literal["mean"]
+    reproduction_type: str | None = None
+    unit: str                            # days or 1
+
+
+class ModelRate(BaseModel):
+    name: str                            # e.g. beta
+    formula: str                         # e.g. R0 / D_I
+
+
+class ModelParameterCandidate(BaseModel):
+    """A record of the card that matches an input, and whether it can fill it."""
+
+    id: str | None
+    value: float | None                  # the mean in the unit of the input; None if not usable
+    usable: bool
+    problems: list[str] = []             # why it cannot be used
+    warnings: list[str] = []             # what to know before using it
+    data_group: str | None = None
+    record: dict[str, Any]
+
+
+class ModelParameter(ModelInput):
+    status: Literal["missing", "ambiguous", "invalid", "ready_from_evidence"]
+    suggestion: str | None = None        # the record id, when exactly one record can be used
+    value: float | None = None           # its value
+    warnings: list[str] = []
+    candidates: list[ModelParameterCandidate] = []
+
+
+class ModelParametersOfSubtype(BaseModel):
+    subtype: str                         # a subtype id of the card, or none
+    complete: bool                       # every input has a suggestion
+    parameters: list[ModelParameter]
+    derived: dict[str, float | None]     # the rates from the suggestions; None while an input is missing
+    warnings: list[str] = []             # about the suggestions together, e.g. from the same data
+    unused: list[dict[str, Any]] = []    # records of the subtype the formalism does not use
+
+
+class ModelParametersReadiness(BaseModel):
+    subtype: str
+    complete: bool
+    ready: list[str] = []
+    missing: list[str] = []
+    ambiguous: list[str] = []
+    invalid: list[str] = []
+
+
+class _Formalism(BaseModel):
+    formalism: str                       # e.g. seir
+    rules: str                           # version of the selection rules
+    description: str
+    inputs: list[ModelInput]
+    rates: list[ModelRate]
+
+
+class _CardAt(BaseModel):
+    qid: str
+    status: str                          # draft or published
+    card_version: str = ""
+    version: str = ""                    # lakeFS commit the card was read at
+
+
+class PathogenCardFormalism(_Formalism):
+    url: str                             # its model-parameters endpoint
+    subtypes: list[ModelParametersReadiness]
+
+
+class PathogenCardModelOverview(_CardAt):
+    formalisms: list[PathogenCardFormalism]
+
+
+class PathogenCardModelParameters(_CardAt, _Formalism):
+    subtypes: list[ModelParametersOfSubtype]
+
+
 class PathogenCardCreate(BaseModel):
     """A new card: its name gives the QID; the server adds status, version, record ids and the FDO."""
 
