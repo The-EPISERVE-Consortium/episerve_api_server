@@ -90,38 +90,6 @@ def get_model_run(run_id: str):
     return {**run, **run_model_snapshot(fdo)} if fdo else run
 
 
-@router.get("/{run_id}/simulation-preview")
-def simulation_preview(run_id: str, response: Response, version: str | None = None):
-    """Return the spread of each simulated state and flow across the replicates of a simulation run.
-
-    Args:
-        run_id: Public model-run QID.
-        response: Response carrying cache-control headers.
-        version: Optional exact artifact commit.
-
-    Returns:
-        Median and 5–95 % band per time step and output column, with the run's config.
-
-    Raises:
-        HTTPException: Access, model type, availability, or generation failure.
-    """
-    from app.forecast_preview import cache, simulation
-    from app.forecast_preview.service import PreviewError
-    import logging
-
-    response.headers['Cache-Control'] = 'no-store'
-    try:
-        return simulation.preview(run_id, version)
-    except PreviewError as exc:
-        raise HTTPException(status_code=exc.status, detail=str(exc), headers={'Cache-Control': 'no-store'}) from exc
-    except cache.PreviewBusy as exc:
-        raise HTTPException(status_code=503, detail=str(exc), headers={'Retry-After': '3', 'Cache-Control': 'no-store'}) from exc
-    except Exception as exc:
-        logging.getLogger(__name__).exception('Simulation preview failed for %s', run_id)
-        raise HTTPException(status_code=503, detail='The preview service is unavailable. Please retry shortly.',
-                            headers={'Cache-Control': 'no-store'}) from exc
-
-
 @router.get("/{run_id}/forecast-preview")
 def forecast_preview(run_id: str, response: Response, version: str | None = None):
     """Return a lazy, versioned preview of supplied input and recorded forecasts.
