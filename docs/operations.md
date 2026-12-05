@@ -10,6 +10,7 @@ secrets from the cluster.
 |---|---|---|
 | `PORT` | `8000` | |
 | `PUBLIC_URL` | `https://api.episerve.zib.de` | base of links in mails |
+| `CORS_ORIGINS` | `https://episerve.zib.de,http://localhost:1313,http://localhost:5173` | web pages whose scripts may read the API from the browser; only `GET` and JSON `POST`, no `Authorization` header, no cookies |
 | `LAKEFS_URL` | `https://lake-episerve.zib.de` | |
 | `LAKEFS_ACCESS_KEY`, `LAKEFS_SECRET_KEY` | — | secret `lakefs-credentials` |
 | `LAKEFS_RAW_REPO` | `data-raw` | |

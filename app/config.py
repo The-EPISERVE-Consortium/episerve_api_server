@@ -69,6 +69,13 @@ class Settings:
     # Server
     port: int = int(os.environ.get("PORT", "8000"))
 
+    # Web pages on other origins whose scripts may read this API (CORS), comma-separated: the
+    # EPISERVE website and local development servers of its pages. Only reading and JSON
+    # requests without login; a call that needs a token cannot come from such a page.
+    cors_origins: list[str] = [o.strip().rstrip("/") for o in (
+        os.environ.get("CORS_ORIGINS")
+        or "https://episerve.zib.de,http://localhost:1313,http://localhost:5173").split(",") if o.strip()]
+
     # Auth: AUTH_MASTER_SECRET (signs tokens and reset links) is read by app.users.master_secret(),
     # which refuses an unset value or the shipped placeholder.
 

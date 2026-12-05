@@ -1,7 +1,9 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from nicegui import ui
 from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards
+from app.config import settings
 from app.secrets import require_secret
 from app.ui.footer import FOOTER_CSS, footer_html
 from app.ui.pages import register_pages
@@ -11,6 +13,10 @@ app = FastAPI(
     description="REST API for browsing datasets and models, and triggering model runs on the EPISERVE platform.",
     version="0.1.0",
 )
+
+# Scripts of the EPISERVE website may read the API from the browser; no cookies, no Authorization header.
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"],
+                   allow_headers=["Content-Type"], allow_credentials=False, max_age=3600)
 
 app.include_router(auth.router)
 app.include_router(datasets.router)
