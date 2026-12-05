@@ -118,6 +118,7 @@ def test_excluded_superseded_and_other_subtypes_are_not_candidates():
 def test_records_without_a_subtype_are_their_own_group():
     document = card(record("ev-1", "latent_period", 5.0, subtype=None))
     assert mp.subtypes(document) == ["x", "y", "none"]
+    assert seir(document, "none")["name"] == "Not specified"
     assert parameter(seir(document, "none"), "latent_period")["suggestion"] == "ev-1"
     assert mp.subtypes(card(record("ev-1", "latent_period", 5.0))) == ["x", "y"]
 
@@ -144,7 +145,7 @@ def test_the_overview_lists_each_formalism_with_readiness_per_subtype():
     assert overview["seir"]["rules"] == mp.RULES
     assert [i["symbol"] for i in overview["seir"]["inputs"]] == ["R0", "D_E", "D_I"]
     x, y = overview["seir"]["subtypes"]
-    assert x == {"subtype": "x", "complete": True, "ready": ["reproduction_number", "latent_period",
+    assert x == {"subtype": "x", "name": "x", "complete": True, "ready": ["reproduction_number", "latent_period",
                                                              "infectious_period"],
                  "missing": [], "ambiguous": [], "invalid": []}
     assert y["complete"] is False and len(y["missing"]) == 3
@@ -166,6 +167,7 @@ def test_sars_cov_2_delta():
 
 def test_sars_cov_2_omicron():
     omicron = seir(SARS, "omicron")
+    assert omicron["name"] == "Omicron (B.1.1.529)"
     r0 = parameter(omicron, "reproduction_number")
     assert r0["status"] == "invalid" and [c["id"] for c in r0["candidates"]] == ["ev-0134"]
     assert parameter(omicron, "latent_period")["status"] == "missing"

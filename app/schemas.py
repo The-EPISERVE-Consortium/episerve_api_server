@@ -111,6 +111,7 @@ class ModelParameter(ModelInput):
 
 class ModelParametersOfSubtype(BaseModel):
     subtype: str                         # a subtype id of the card, or none
+    name: str = ""                       # its name in the card
     complete: bool                       # every input has a suggestion
     parameters: list[ModelParameter]
     derived: dict[str, float | None]     # the rates from the suggestions; None while an input is missing
@@ -120,6 +121,7 @@ class ModelParametersOfSubtype(BaseModel):
 
 class ModelParametersReadiness(BaseModel):
     subtype: str
+    name: str = ""
     complete: bool
     ready: list[str] = []
     missing: list[str] = []

@@ -96,6 +96,14 @@ def subtypes(document: dict) -> list[str]:
     return ids
 
 
+def subtype_names(document: dict) -> dict[str, str]:
+    """The display name of each subtype id (``none``: not specified)."""
+    found = document.get("subtypes")
+    names = {s["id"]: s.get("name") if isinstance(s.get("name"), str) and s.get("name") else s["id"]
+             for s in found if isinstance(s, dict) and isinstance(s.get("id"), str)} if isinstance(found, list) else {}
+    return {**names, NO_SUBTYPE: "Not specified"}
+
+
 def _value(record: dict, wanted: Input) -> tuple[float | None, list[str]]:
     """The record's mean in the unit of the input, or None and why it cannot be used."""
     problems = []
@@ -192,7 +200,8 @@ def for_subtype(document: dict, formalism: Formalism, subtype: str) -> dict:
         except ZeroDivisionError:
             rates[rate.name] = None
     used = {i.parameter for i in formalism.inputs}
-    return {"subtype": subtype, "complete": complete, "parameters": inputs, "derived": rates,
+    return {"subtype": subtype, "name": subtype_names(document).get(subtype, subtype), "complete": complete,
+            "parameters": inputs, "derived": rates,
             "warnings": _shared_data(inputs), "unused": [r for r in of_subtype if r.get("parameter") not in used]}
 
 
@@ -225,7 +234,7 @@ def overview(document: dict) -> list[dict]:
         rows = []
         for subtype in subtypes(document):
             inputs = for_subtype(document, formalism, subtype)["parameters"]
-            row = {"subtype": subtype, "complete": all(i["status"] == "ready_from_evidence" for i in inputs)}
+            row = {"subtype": subtype, "name": subtype_names(document).get(subtype, subtype), "complete": all(i["status"] == "ready_from_evidence" for i in inputs)}
             for status, key in (("ready_from_evidence", "ready"), ("missing", "missing"),
                                 ("ambiguous", "ambiguous"), ("invalid", "invalid")):
                 row[key] = [i["parameter"] for i in inputs if i["status"] == status]
