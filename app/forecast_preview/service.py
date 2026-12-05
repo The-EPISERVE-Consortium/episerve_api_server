@@ -254,22 +254,19 @@ def _build(qid: str, commit: str, sources: list[dict], config: dict) -> dict:
             'cacheable': complete}
 
 
-def preview(qid: str, version: str | None = None) -> dict:
-    """Resolve a public run and fetch or populate its immutable preview cache.
+def public_run(qid: str, version: str | None = None) -> tuple[dict, str]:
+    """Check that a model run is public and resolve the artifact version to read.
 
     Args:
-        qid: Run QID from the request.
+        qid: Upper-case run QID from the request.
         version: Optional exact run artifact commit; otherwise resolve its newest version.
 
     Returns:
-        Chart data for supplied inputs and recorded predictions.
+        The run's catalog extras and the exact artifact commit.
 
     Raises:
-        PreviewError: Invalid identifier, missing artifacts, or denied access.
-        cache.PreviewBusy: Another process is building the same preview.
-        Exception: Upstream services or the database are unavailable.
+        PreviewError: Invalid identifier, unknown or restricted run, or missing version.
     """
-    qid = qid.upper()
     if not QID.fullmatch(qid) or (version is not None and not COMMIT.fullmatch(version)):
         raise PreviewError('Use a valid run QID and full artifact commit.', 400)
     try:
@@ -289,6 +286,26 @@ def preview(qid: str, version: str | None = None) -> dict:
     commit = version or doip.latest_version(qid)
     if not commit or not COMMIT.fullmatch(commit) or not _public_fdo(qid, commit):
         raise PreviewError('Run artifact version not found.', 404)
+    return extras, commit
+
+
+def preview(qid: str, version: str | None = None) -> dict:
+    """Resolve a public run and fetch or populate its immutable preview cache.
+
+    Args:
+        qid: Run QID from the request.
+        version: Optional exact run artifact commit; otherwise resolve its newest version.
+
+    Returns:
+        Chart data for supplied inputs and recorded predictions.
+
+    Raises:
+        PreviewError: Invalid identifier, missing artifacts, or denied access.
+        cache.PreviewBusy: Another process is building the same preview.
+        Exception: Upstream services or the database are unavailable.
+    """
+    qid = qid.upper()
+    _, commit = public_run(qid, version)
     try:
         workflow = json.loads(_artifact(qid, commit, 'input/config_prefect.json'))
         config = json.loads(_artifact(qid, commit, 'input/config.json'))

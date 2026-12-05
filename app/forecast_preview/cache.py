@@ -14,13 +14,14 @@ class PreviewBusy(ValueError):
     """Another worker is generating this version of the preview."""
 
 
-def get_or_create(qid: str, commit: str, build: Callable[[], dict]) -> dict:
+def get_or_create(qid: str, commit: str, build: Callable[[], dict], format_version: int = FORMAT_VERSION) -> dict:
     """Return a stored preview or generate it once under a database advisory lock.
 
     Args:
         qid: Validated run identifier.
         commit: Exact run artifact version.
         build: Builds a preview; incomplete previews set cacheable to False.
+        format_version: Payload format; each kind of preview has its own, so they never mix.
 
     Returns:
         Preview data with a cached flag indicating whether generation was skipped.
@@ -30,7 +31,7 @@ def get_or_create(qid: str, commit: str, build: Callable[[], dict]) -> dict:
         ValueError: The generated payload exceeds the cache size limit.
         Exception: Storage or preview generation failed; no success is cached.
     """
-    key = (qid, commit, FORMAT_VERSION)
+    key = (qid, commit, format_version)
     lock = 'forecast-preview:' + hashlib.sha256(repr(key).encode()).hexdigest()[:40]
     conn = db.connect()
     acquired = False
