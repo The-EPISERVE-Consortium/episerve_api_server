@@ -4,7 +4,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from app.clients import ckan as ckan_client
 from app.routers.specs import read_json_body
-from app.model_config import config_problems, model_config_defaults
+from app.model_config import config_defaults, config_problems
 from app.schemas import ConfigCheckRequest, ConfigCheckResult, Model
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -55,5 +55,5 @@ async def check_config(model: str, http_request: Request):
         qid=match["qid"],
         valid=not problems,
         problems=problems,
-        config={**model_config_defaults(parameters), **request.config},
+        config={**config_defaults(parameters), **request.config},
     )

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import ADMIN
 from tests.fakes import bearer
 from app.main import app
-from app.model_config import config_problems, config_template
+from app.model_config import config_defaults, config_problems, config_template
 from app.routers import model_runs as router
 
 client = TestClient(app)
@@ -52,6 +52,12 @@ def test_bounds_and_types_are_checked(value, expected):
 def test_unknown_key_is_reported():
     problems = config_problems({"history_length": 10, "prediction_length": 8, "horizon": 3}, PARAMS)
     assert len(problems) == 1 and "'horizon' was unexpected" in problems[0]
+
+
+def test_config_defaults_from_parameters_or_whole_card():
+    assert config_defaults(PARAMS) == {"prediction_offset": 0}
+    assert config_defaults({"episerve:parameters": PARAMS}) == {"prediction_offset": 0}
+    assert config_defaults(None) == {} and config_defaults({"properties": []}) == {}
 
 
 def test_config_template_has_defaults_and_nulls():

@@ -8,7 +8,7 @@ instead of after a Kubernetes job has been created.
 
 import logging
 
-from episerve_specs import check_model_config, model_config_defaults
+from episerve_specs import check_model_config
 
 from app.clients import ckan as ckan_client
 from app.model_snapshot import image_repository
@@ -21,12 +21,25 @@ def config_problems(config: dict, parameters: object) -> list[str]:
     return [f"{i.path}: {i.message}" if i.path else i.message for i in check_model_config(parameters, config)]
 
 
+def config_defaults(parameters: object) -> dict:
+    """The declared defaults, by parameter name (parameters without a default are left out).
+
+    ``parameters`` is a whole model card or only its ``episerve:parameters``.
+    """
+    if isinstance(parameters, dict):
+        parameters = parameters.get("episerve:parameters", parameters)
+    props = parameters.get("properties") if isinstance(parameters, dict) else None
+    if not isinstance(props, dict):
+        return {}
+    return {name: spec["default"] for name, spec in props.items() if isinstance(spec, dict) and "default" in spec}
+
+
 def config_template(parameters: object) -> dict:
     """A config to start from: every declared parameter, with its default or null."""
     props = parameters.get("properties") if isinstance(parameters, dict) else None
     if not isinstance(props, dict):
         return {}
-    defaults = model_config_defaults(parameters)
+    defaults = config_defaults(parameters)
     return {name: defaults.get(name) for name in props}
 
 
