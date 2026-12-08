@@ -2,7 +2,7 @@
 
 ## Specs and validation
 
-The formats of the platform (model card, FDO, pathogen card, benchmark definition) are specs of
+The formats of the platform (model card, FDO, pathogen card, scenario card, benchmark definition) are specs of
 [episerve_specs](https://github.com/The-EPISERVE-Consortium/episerve_specs). The API serves
 them:
 
@@ -45,6 +45,8 @@ read; the rest is listed in `truncated`.
 - Benchmarks whose FDO names only source QIDs get the pinned `data_commit` and, when the source
   has one file, that file.
 - A model (software) and a pathogen card (written by hand) have no event.
+- A scenario card that pins a pathogen card has one event (`SCENARIO`) with that card, at the pinned
+  commit, as its input; a scenario without a pathogen card has none.
 
 Answer: `{"object", "kind", "events", "unresolved", "truncated"}`, or with `format=ndjson` one
 event per line (`application/x-ndjson`), e.g. to post to Marquez. Unknown QID `404`, DOIP
