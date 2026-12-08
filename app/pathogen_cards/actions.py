@@ -127,7 +127,6 @@ def _commit_locked(qid: str, card: dict, fdo: dict, change: Change, user, card_r
         + f" ({user.name})"
     metadata = {"episerve_user": user.name, "episerve_user_id": str(user.id),
                 "operation": change.operation, "records": ",".join(change.records)}
-    edit.name_card_spec(fdo)
     return store.write(qid, card, fdo, message, metadata, indent=store.indent_of(card_raw_read))
 
 
@@ -187,6 +186,7 @@ def change(qid: str, user, operation: Callable[[dict, dict], tuple[dict, Change]
         if isinstance(result, tuple):
             card, result = result
         status_changed = edit.finish(card, fdo, result)
+        edit.name_card_spec(fdo)                 # a record written before the card spec was named on it
         valid, issues = _validate(card, fdo)
         if not result.records:      # nothing to do: no commit, no new version
             return _answer(qid, card, fdo, result, head, None, valid, issues, dry_run, "not needed")
