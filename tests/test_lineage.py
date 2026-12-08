@@ -297,3 +297,17 @@ def test_pathogen_card_has_no_upstream_event():
     assert lineage.kind_of(fdo) == "card"
     result = lineage.upstream("Q1", lambda qid, version=None: fdo)
     assert result["kind"] == "card" and result["events"] == [] and result["unresolved"] == []
+
+
+def _model_example():
+    import json
+    from importlib import resources
+    return json.loads(resources.files("episerve_specs.specs.fdo").joinpath("examples/model.json").read_text())
+
+
+def test_a_model_record_with_its_card_as_a_component_is_a_model():
+    """Since episerve-specs 0.18.0 a model's card is its component model-card.json, not its profile."""
+    fdo = _model_example()
+    assert lineage.kind_of(fdo) == "model"
+    result = lineage.upstream(fdo["@id"], lambda qid, version=None: fdo)
+    assert result["kind"] == "model" and result["events"] == [] and result["unresolved"] == []

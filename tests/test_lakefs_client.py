@@ -121,3 +121,35 @@ def test_benchmark_objects_refuse_unsafe_arguments(monkeypatch, commit, qid, nam
         lakefs_client.read_benchmark_component(commit, qid, name, 10)
     with pytest.raises(ValueError):
         lakefs_client.write_benchmark_objects({"../x": b""}, "m")
+
+
+def test_list_models_reads_the_general_fields_of_a_model_record(monkeypatch):
+    """The model list reads only profile fields a record keeps when its card is a component."""
+    import json
+    from importlib import resources
+
+    record = resources.files("episerve_specs.specs.fdo").joinpath("examples/model.json").read_bytes()
+
+    class Obj:
+        def __init__(self, path):
+            self.path = path
+
+        def reader(self):
+            return SimpleNamespace(read=lambda *a: record)
+
+    class Branch:
+        def objects(self, max_amount=None):
+            return [Obj("68/15/74/Q6815749968914/Q6815749968914.fdo.json"),
+                    Obj("68/15/74/Q6815749968914/components/model-card.json")]
+
+        def object(self, path):
+            assert path.endswith(".fdo.json")
+            return Obj(path)
+
+    monkeypatch.setattr(lakefs_client, "_client", lambda: None)
+    monkeypatch.setattr(lakefs_client.lakefs, "Repository",
+                        lambda name, client=None: SimpleNamespace(branch=lambda b: Branch()))
+    profile = json.loads(record)["profile"]
+    assert lakefs_client.list_models() == [{
+        "qid": "Q6815749968914", "name": profile["name"], "description": profile["description"],
+        "docker_image": profile["url"], "docker_tag": profile["softwareVersion"]}]
