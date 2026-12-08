@@ -9,8 +9,11 @@ At finalization, one lakeFS commit in the configured `benchmarks` repository con
 <sharded-QID>/components/benchmark-definition.json
 ```
 
-The FDO lists the descriptor as `application/json` and records its SHA-256 checksum
-in `profile.episerveBenchmark.files.definition`. The API exposes its versioned
+The FDO names the FDO spec in `conformsTo`
+(`https://api.episerve.zib.de/schemas/fdo/v1.json`), as a pathogen card's record does,
+lists the descriptor as `application/json` and records its SHA-256 checksum in
+`profile.episerveBenchmark.files.definition`. The FDO spec requires this component for a
+benchmark, as it requires `pathogen-card.json` for a pathogen card. The API exposes its versioned
 download URL under `GET /benchmarks/{id}` → `generated_files.definition.url`.
 MariaDB records the manifest only after the lakeFS commit succeeds. The database
 row and descriptor use the same finalization timestamp.
@@ -128,19 +131,26 @@ for report in actions.migrate_definitions(dry_run=False):
 ```
 
 For each finalized benchmark (retired ones included) with a descriptor, the
-migration reads the descriptor at its pinned commit and checks it against the
-checksum in the database and in the FDO. It changes only three things:
+migration reads the descriptor and its FDO record at the commit
+`materialized.definition` names and checks the descriptor against the checksum in
+the database and in the FDO. In a descriptor without `conformsTo` it changes only
+three things:
 
 - it adds `conformsTo`;
 - it sets `generated_files.commit` to the commit of the data files if it is
   missing, so that the pin does not move to the migration commit;
 - it sets `exported_at` to the time of the migration.
 
-The new descriptor must conform to the spec and pass `rebuild_row`; otherwise
-nothing is written. The descriptor and the FDO record with its new checksum are
-written in one commit (`benchmark <id>: definition conforms to
-benchmark-definition v1`), and `materialized.definition` is replaced only if it
-still names the descriptor that was read. The Parquet files, their commit, run
+The FDO record gets `conformsTo` naming the FDO spec, and the new checksum.
+
+The new descriptor must conform to its spec and pass `rebuild_row`, and the FDO
+record to the FDO spec; otherwise nothing is written. Both are written in one
+commit (`benchmark <id>: definition conforms to benchmark-definition v1`). A
+descriptor that already conforms is not rewritten; if only its FDO record lacks
+`conformsTo`, the migration writes the record alone (`benchmark <id>: FDO record
+names the fdo v1 spec`). In both cases `materialized.definition` moves to the new
+commit, only if it still names the descriptor that was read. The report's
+`changes` lists `definition` and/or `fdo`. The Parquet files, their commit, run
 input URLs and leaderboard entries are unchanged; the hourly benchmark sync
 updates the definition resource in CKAN.
 
@@ -148,8 +158,8 @@ Each report has a `status`:
 
 | Status | Meaning |
 |---|---|
-| `would migrate` | dry run: the descriptor would be rewritten |
+| `would migrate` | dry run: what `changes` lists would be rewritten |
 | `migrated` | rewritten; `commit` names the new commit |
-| `current` | already conforms; nothing to do (a second run reports this) |
+| `current` | the descriptor and its FDO record already conform; nothing to do (a second run reports this) |
 | `no definition` | the benchmark has no descriptor (export it first) |
 | `error` | not migrated; `reason` says why |

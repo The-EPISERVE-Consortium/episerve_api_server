@@ -567,8 +567,12 @@ def test_existing_descriptor_export_preserves_original_data_versions(world, monk
     document['kernel']['fdo:hasComponent'] = [part for part in document['kernel']['fdo:hasComponent']
                                              if part['componentId'] != actions.descriptor.COMPONENT]
     document['profile']['episerveBenchmark']['files'].pop('definition')
+    document.pop('conformsTo')                                   # records of that time did not name the spec
     before = validate(document, spec="fdo", version="1")
-    assert before.valid and not before.warnings, before.issues
+    assert sorted(str(issue) for issue in before.issues) == sorted([      # what the export fixes, nothing else
+        "ERROR: profile/episerveBenchmark/files: 'definition' is a required property",
+        f"ERROR: kernel/fdo:hasComponent: {document['kernel']['fdo:hasComponent']!r} does not contain items "
+        "matching the given schema"]), before.issues
     world['state']['row'] = _final(materialized=json.dumps(manifest))
     monkeypatch.setattr(actions.lakefs_client, 'read_benchmark_fdo', lambda *args: deepcopy(document))
     monkeypatch.setattr(actions.lakefs_client, 'write_benchmark_objects',
@@ -596,7 +600,9 @@ def test_existing_descriptor_export_preserves_original_data_versions(world, monk
     written = world['log']['written'][-1][0]
     assert sorted(path.rsplit('/', 1)[-1] for path in written) == [f"{manifest['qid']}.fdo.json", 'benchmark-definition.json']
     data = written[actions.fdo.component_path(manifest['qid'], actions.descriptor.COMPONENT)]
-    after = validate(json.loads(written[actions.fdo.fdo_path(manifest['qid'])]), spec="fdo", version="1")
+    exported = json.loads(written[actions.fdo.fdo_path(manifest['qid'])])
+    assert exported['conformsTo'] == actions.fdo.FDO_CONFORMS_TO
+    after = validate(exported, spec="fdo", version="1")
     assert after.valid and not after.warnings, after.issues
     restored = actions.descriptor.rebuild_row(data, object_commit=pointer['commit'])
     assert input_uri(json.loads(restored['materialized'])) == input_uri(manifest)

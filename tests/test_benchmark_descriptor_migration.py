@@ -66,8 +66,9 @@ class Lake:
     def write(self, files, message):
         self.writes.append((files, message))
         qid = self.manifest["qid"]
-        self.objects[MIGRATION_COMMIT] = (files[actions.fdo.component_path(qid, descriptor.COMPONENT)],
-                                          json.loads(files[actions.fdo.fdo_path(qid)]))
+        previous = self.objects[self.manifest["definition"].get("commit") or self.manifest["commit"]][0]
+        self.objects[MIGRATION_COMMIT] = (files.get(actions.fdo.component_path(qid, descriptor.COMPONENT), previous),
+                                          json.loads(files[actions.fdo.fdo_path(qid)]))   # unchanged files carry over
         return "main", MIGRATION_COMMIT
 
     def replace(self, benchmark_id, pointer, *, expected_commit, expected_sha256):
@@ -203,3 +204,55 @@ def test_migrate_all_reports_each_benchmark(world, monkeypatch):
     reports = actions.migrate_definitions()
     assert [(r["id"], r["status"]) for r in reports] == [(2, "no definition"), (3, "would migrate"), (5, "error")]
     assert "Benchmark 5 not found" in reports[2]["reason"]
+
+
+def _without_fdo_conforms_to(record: dict) -> dict:
+    """The FDO record as the platform wrote it before it named the FDO spec."""
+    return {key: value for key, value in record.items() if key != "conformsTo"}
+
+
+def test_a_pre_spec_definition_and_its_fdo_record_are_migrated_together(world, monkeypatch):
+    manifest, data, record = _finalized(world)
+    lake = Lake(world, monkeypatch, manifest, _before_the_spec(data), _without_fdo_conforms_to(record))
+    assert actions.migrate_definition(3)["changes"] == ["definition", "fdo"]
+    report = actions.migrate_definition(3, dry_run=False)
+    assert report["status"] == "migrated" and report["changes"] == ["definition", "fdo"]
+    written = json.loads(lake.writes[0][0][actions.fdo.fdo_path(manifest["qid"])])
+    assert written["conformsTo"] == "https://api.episerve.zib.de/schemas/fdo/v1.json"
+    assert list(written)[:4] == ["@context", "@id", "@type", "conformsTo"]
+    result = validate(written)
+    assert result.spec == "fdo" and result.issues == [], [str(i) for i in result.issues]
+    assert actions.migrate_definition(3, dry_run=False)["status"] == "current"
+
+
+def test_a_conforming_definition_only_gets_its_fdo_record_updated(world, monkeypatch):
+    manifest, data, record = _finalized(world)
+    lake = Lake(world, monkeypatch, manifest, data, _without_fdo_conforms_to(record))   # definition already conforms
+    dry = actions.migrate_definition(3)
+    assert dry["status"] == "would migrate" and dry["changes"] == ["fdo"] and lake.writes == []
+    report = actions.migrate_definition(3, dry_run=False)
+    assert report["status"] == "migrated" and report["changes"] == ["fdo"]
+    assert report["sha256"] == report["old_sha256"] == hashlib.sha256(data).hexdigest()
+    (files, message), = lake.writes
+    qid = manifest["qid"]
+    assert list(files) == [actions.fdo.fdo_path(qid)]                         # the definition file is not rewritten
+    assert message == "benchmark 3: FDO record names the fdo v1 spec"
+    written = json.loads(files[actions.fdo.fdo_path(qid)])
+    assert written["conformsTo"] == actions.fdo.FDO_CONFORMS_TO
+    assert written["profile"] == record["profile"]                            # same checksums, same files
+    (bid, pointer, expected_commit, expected_sha), = lake.replaced            # same file, now at the new commit
+    assert (bid, expected_commit, expected_sha) == (3, FILES_COMMIT, report["old_sha256"])
+    assert pointer["sha256"] == report["old_sha256"] and pointer["commit"] == MIGRATION_COMMIT
+    assert validate(written).issues == []
+    again = actions.migrate_definition(3, dry_run=False)                      # reads the record at the new commit
+    assert again["status"] == "current" and len(lake.writes) == 1
+
+
+def test_an_fdo_record_that_would_not_conform_is_not_written(world, monkeypatch):
+    manifest, data, record = _finalized(world)
+    broken = _without_fdo_conforms_to(record)
+    broken["profile"]["accessRights"] = 5
+    lake = Lake(world, monkeypatch, manifest, data, broken)
+    with pytest.raises(DefinitionError, match="FDO record would not conform"):
+        actions.migrate_definition(3, dry_run=False)
+    assert lake.writes == []

@@ -59,10 +59,21 @@ def test_the_description_follows_the_fdo_spec_of_episerve_specs(monkeypatch):
     monkeypatch.setattr(fdo.settings, "doip_url", "https://doip.episerve.zib.de")
     bench = Benchmark("Q1", "v", "datum", date(2026, 4, 1), date(2026, 9, 30), data_commit="c" * 40)
     files = {"input": {"component": "input.parquet", "sha256": "a" * 64, "rows": 10, "columns": ["datum", "v"]},
-             "reference": {"component": "reference.parquet", "sha256": "b" * 64, "rows": 2, "columns": ["datum", "v"]}}
+             "reference": {"component": "reference.parquet", "sha256": "b" * 64, "rows": 2, "columns": ["datum", "v"]},
+             "definition": {"component": "benchmark-definition.json", "media_type": "application/json", "sha256": "c" * 64}}
     sources = [{"role": "target", "qid": "Q1", "component": "cases.parquet"}]
     document = json.loads(fdo.build_fdo(
         qid="Q1791234567890", benchmark_id=3, benchmark_name="Flu", files=files, benchmark=bench,
         source_qids=["Q1"], description="d", sources=sources))
-    result = validate(document, spec="fdo")
-    assert result.valid and not result.warnings, [str(i) for i in result.issues]
+    assert document["conformsTo"] == "https://api.episerve.zib.de/schemas/fdo/v1.json"   # like a pathogen card's record
+    assert list(document)[:4] == ["@context", "@id", "@type", "conformsTo"]
+    result = validate(document)
+    assert result.spec == "fdo" and result.valid and not result.warnings, [str(i) for i in result.issues]
+
+
+def test_conforms_to_is_added_to_an_older_record_without_changing_anything_else():
+    older = {"@context": ["c"], "@id": "Q1", "@type": "DigitalObject", "kernel": {"k": 1}, "profile": {"p": 2}}
+    updated = fdo.with_conforms_to(older)
+    assert list(updated) == ["@context", "@id", "@type", "conformsTo", "kernel", "profile"]
+    assert {k: v for k, v in updated.items() if k != "conformsTo"} == older
+    assert fdo.with_conforms_to(updated) == updated

@@ -314,6 +314,7 @@ def export_definition(benchmark_id: int) -> dict:
     document["profile"]["episerveBenchmark"]["files"]["definition"] = {
         key: value for key, value in pointer.items() if key != "qid"}
     document["kernel"]["modified"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    document = fdo.with_conforms_to(document)
     _, commit = lakefs_client.write_benchmark_objects({
         fdo.component_path(manifest["qid"], descriptor.COMPONENT): data,
         fdo.fdo_path(manifest["qid"]): json.dumps(document, ensure_ascii=False, indent=2).encode(),
@@ -331,27 +332,33 @@ _MAX_DEFINITION_BYTES = 4 * 1024 * 1024
 
 
 def migrate_definition(benchmark_id: int, *, dry_run: bool = True) -> dict:
-    """Rewrite a finalized benchmark's frozen definition so that it conforms to the benchmark-definition spec.
+    """Bring a finalized benchmark's frozen definition and its FDO record up to their specs.
 
     The definition gains ``conformsTo``, an explicit ``generated_files.commit`` (the commit of the data files)
-    and a new ``exported_at``; nothing else changes. The new definition and its FDO record are written in one
-    commit of the benchmarks repository, and the database pointer is replaced only if it is still the one read.
-    The input and reference files, their commit and every leaderboard entry stay as they are.
+    and a new ``exported_at``; nothing else changes. The FDO record names the FDO spec in ``conformsTo``, as
+    every benchmark record written by the platform does, and the new definition's checksum. Both are written
+    in one commit of the benchmarks repository, and the database pointer moves to that commit, only if it is
+    still the one read. A definition that already conforms is not rewritten: then only the FDO record is, if it
+    lacks ``conformsTo``, and the pointer keeps the definition's checksum. The input and reference files, their commit and every
+    leaderboard entry stay as they are.
 
     Args:
         benchmark_id: Finalized benchmark (retired ones included) that has a frozen definition.
         dry_run: Check and report without writing anything.
 
     Returns:
-        ``{"id", "status", "qid", "old_sha256", "sha256", "commit"}``; ``status`` is ``current`` (already
-        conforms), ``would migrate`` (dry run) or ``migrated``.
+        ``{"id", "status", "changes", "qid", "old_sha256", "sha256", "commit"}``; ``status`` is ``current``
+        (nothing to do), ``would migrate`` (dry run) or ``migrated``; ``changes`` lists ``definition`` and/or
+        ``fdo``.
 
     Raises:
         NotFound: The benchmark is not finalized or has no definition.
         Conflict: The stored files or pointer do not match, or changed during the migration.
-        DefinitionError: The migrated definition would not conform to the spec.
+        DefinitionError: The migrated definition or FDO record would not conform to its spec.
     """
     import hashlib
+
+    from episerve_specs import validate as validate_spec
 
     row = _row(benchmark_id)
     manifest = materialized_from_row(row)
@@ -370,28 +377,43 @@ def migrate_definition(benchmark_id: int, *, dry_run: bool = True) -> dict:
         raise Conflict(f"Benchmark {benchmark_id}: the FDO record does not match the stored definition")
     report = {"id": benchmark_id, "qid": qid, "old_sha256": old_sha, "sha256": old_sha, "commit": definition_commit}
     new = descriptor.migrate(data, files_commit=files_commit)
-    if new is None:
-        return {**report, "status": "current"}
-    errors = descriptor.spec_errors(json.loads(new))
-    if errors:
-        raise DefinitionError(f"Benchmark {benchmark_id}: the migrated definition does not conform: " + "; ".join(errors))
-    restored = descriptor.rebuild_row(new, object_commit=files_commit)       # recovery still reads the new file
-    if json.loads(restored["materialized"])["commit"] != files_commit:
-        raise DefinitionError(f"Benchmark {benchmark_id}: the migrated definition pins another data commit")
-    new_pointer = descriptor.file_metadata(qid, new)
-    if dry_run:
-        return {**report, "status": "would migrate", "sha256": new_pointer["sha256"], "commit": None}
-    recorded["files"]["definition"] = {key: value for key, value in new_pointer.items() if key != "qid"}
+    changes = (["definition"] if new is not None else []) \
+        + (["fdo"] if document.get("conformsTo") != fdo.FDO_CONFORMS_TO or new is not None else [])
+    if not changes:
+        return {**report, "status": "current", "changes": []}
+    new_pointer = None
+    if new is not None:
+        errors = descriptor.spec_errors(json.loads(new))
+        if errors:
+            raise DefinitionError(
+                f"Benchmark {benchmark_id}: the migrated definition does not conform: " + "; ".join(errors))
+        restored = descriptor.rebuild_row(new, object_commit=files_commit)      # recovery still reads the new file
+        if json.loads(restored["materialized"])["commit"] != files_commit:
+            raise DefinitionError(f"Benchmark {benchmark_id}: the migrated definition pins another data commit")
+        new_pointer = descriptor.file_metadata(qid, new)
+        recorded["files"]["definition"] = {key: value for key, value in new_pointer.items() if key != "qid"}
     document["kernel"]["modified"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _, commit = lakefs_client.write_benchmark_objects({
-        fdo.component_path(qid, descriptor.COMPONENT): new,
-        fdo.fdo_path(qid): json.dumps(document, ensure_ascii=False, indent=2).encode(),
-    }, f"benchmark {benchmark_id}: definition conforms to benchmark-definition v1")
-    new_pointer["commit"] = commit
+    document = fdo.with_conforms_to(document)
+    checked = validate_spec(document, spec="fdo", version="1")
+    if not checked.valid:
+        raise DefinitionError(f"Benchmark {benchmark_id}: the FDO record would not conform: "
+                              + "; ".join(str(issue) for issue in checked.errors))
+    sha = new_pointer["sha256"] if new_pointer else old_sha
+    if dry_run:
+        return {**report, "status": "would migrate", "changes": changes, "sha256": sha, "commit": None}
+    files = {fdo.fdo_path(qid): json.dumps(document, ensure_ascii=False, indent=2).encode()}
+    if new is not None:
+        files[fdo.component_path(qid, descriptor.COMPONENT)] = new
+    message = (f"benchmark {benchmark_id}: definition conforms to benchmark-definition v1" if new is not None
+               else f"benchmark {benchmark_id}: FDO record names the fdo v1 spec")
+    _, commit = lakefs_client.write_benchmark_objects(files, message)
+    # The pointer names the commit holding the definition and its current FDO record (the next run reads the
+    # record there); after an FDO-only update the definition bytes at the new commit are the same.
+    new_pointer = {**(new_pointer or descriptor.file_metadata(qid, data)), "commit": commit}
     if not store.replace_definition(benchmark_id, new_pointer, expected_commit=files_commit, expected_sha256=old_sha):
         raise Conflict(f"Benchmark {benchmark_id}: the manifest changed while its definition was migrated "
-                       f"(new definition written at {commit}; the database still points at the old one)")
-    return {**report, "status": "migrated", "sha256": new_pointer["sha256"], "commit": commit}
+                       f"(written at {commit}; the database still points at the old commit)")
+    return {**report, "status": "migrated", "changes": changes, "sha256": sha, "commit": commit}
 
 
 def migrate_definitions(*, dry_run: bool = True) -> list[dict]:

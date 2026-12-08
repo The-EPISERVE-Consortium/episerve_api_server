@@ -10,8 +10,12 @@ import random
 import time
 from datetime import datetime, timezone
 
+from episerve_specs import schema_url
+
 from app.benchmarks.definition import Benchmark
 from app.config import settings
+
+FDO_CONFORMS_TO = schema_url("fdo", "1")
 
 
 def shard(qid: str) -> str:
@@ -66,6 +70,16 @@ def derived_from(source_qids: list[str], sources: list[dict] | None, commit: str
     return entries
 
 
+def with_conforms_to(document: dict) -> dict:
+    """The FDO record naming the FDO spec in ``conformsTo``, right after ``@type`` (as ``build_fdo`` writes it).
+
+    Records written before the platform named the spec get it added; nothing else changes.
+    """
+    rest = {key: value for key, value in document.items() if key != "conformsTo"}
+    head = {key: rest.pop(key) for key in ("@context", "@id", "@type") if key in rest}
+    return {**head, "conformsTo": FDO_CONFORMS_TO, **rest}
+
+
 def build_fdo(
     *, qid: str, benchmark_id: int, benchmark_name: str, files: dict[str, dict], benchmark: Benchmark,
     source_qids: list[str], description: str, sources: list[dict] | None = None,
@@ -95,6 +109,7 @@ def build_fdo(
         ],
         "@id": qid,
         "@type": "DigitalObject",
+        "conformsTo": FDO_CONFORMS_TO,
         "kernel": {
             "@id": qid,
             "digitalObjectType": "https://schema.org/Dataset",
