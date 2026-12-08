@@ -192,63 +192,6 @@ def set_target_preview(benchmark_id: int, preview: dict, *, expected_commit: str
         conn.close()
 
 
-def set_definition(benchmark_id: int, definition: dict, *, expected_commit: str) -> bool:
-    """Attach a descriptor pointer while preserving frozen data versions.
-
-    Args:
-        benchmark_id: Existing final benchmark receiving an export pointer.
-        definition: Descriptor component identity, checksum, and containing commit.
-        expected_commit: Original generated-data commit guarded by the update.
-
-    Returns:
-        Whether a missing pointer was added to the unchanged final manifest.
-    """
-    conn = _connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE benchmarks SET materialized = JSON_SET(materialized, '$.definition', JSON_EXTRACT(%s, '$')) "
-                "WHERE id = %s AND finalized_at IS NOT NULL AND retired_at IS NULL "
-                "AND JSON_UNQUOTE(JSON_EXTRACT(materialized, '$.commit')) = %s "
-                "AND JSON_EXTRACT(materialized, '$.definition') IS NULL",
-                (json.dumps(definition), benchmark_id, expected_commit),
-            )
-            updated = cur.rowcount == 1
-        conn.commit()
-        return updated
-    finally:
-        conn.close()
-
-
-def replace_definition(benchmark_id: int, definition: dict, *, expected_commit: str, expected_sha256: str) -> bool:
-    """Replace the descriptor pointer of a finalized benchmark, if it is still the one that was read.
-
-    Args:
-        benchmark_id: Finalized (possibly retired) benchmark whose descriptor was rewritten.
-        definition: New descriptor component identity, checksum, and containing commit.
-        expected_commit: Generated-data commit that must still be pinned.
-        expected_sha256: Checksum of the descriptor that was rewritten.
-
-    Returns:
-        Whether the pointer was replaced in the unchanged manifest.
-    """
-    conn = _connect()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE benchmarks SET materialized = JSON_SET(materialized, '$.definition', JSON_EXTRACT(%s, '$')) "
-                "WHERE id = %s AND finalized_at IS NOT NULL "
-                "AND JSON_UNQUOTE(JSON_EXTRACT(materialized, '$.commit')) = %s "
-                "AND JSON_UNQUOTE(JSON_EXTRACT(materialized, '$.definition.sha256')) = %s",
-                (json.dumps(definition), benchmark_id, expected_commit, expected_sha256),
-            )
-            updated = cur.rowcount == 1
-        conn.commit()
-        return updated
-    finally:
-        conn.close()
-
-
 def set_description(benchmark_id: int, description: str | None) -> None:
     """Replace the description of a benchmark in any state (it is not part of the frozen definition)."""
     conn = _connect()
@@ -285,11 +228,6 @@ def _list(where: str) -> list[dict]:
 def list_final() -> list[dict]:
     """Final, not retired benchmarks (public), newest first, with active-entry counts."""
     return _list("b.finalized_at IS NOT NULL AND b.retired_at IS NULL")
-
-
-def list_finalized() -> list[dict]:
-    """Finalized benchmarks, retired ones included, newest first."""
-    return _list("b.finalized_at IS NOT NULL")
 
 
 def list_drafts() -> list[dict]:

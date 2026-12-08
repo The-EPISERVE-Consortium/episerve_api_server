@@ -69,11 +69,3 @@ def test_the_description_follows_the_fdo_spec_of_episerve_specs(monkeypatch):
     assert list(document)[:4] == ["@context", "@id", "@type", "conformsTo"]
     result = validate(document)
     assert result.spec == "fdo" and result.valid and not result.warnings, [str(i) for i in result.issues]
-
-
-def test_conforms_to_is_added_to_an_older_record_without_changing_anything_else():
-    older = {"@context": ["c"], "@id": "Q1", "@type": "DigitalObject", "kernel": {"k": 1}, "profile": {"p": 2}}
-    updated = fdo.with_conforms_to(older)
-    assert list(updated) == ["@context", "@id", "@type", "conformsTo", "kernel", "profile"]
-    assert {k: v for k, v in updated.items() if k != "conformsTo"} == older
-    assert fdo.with_conforms_to(updated) == updated

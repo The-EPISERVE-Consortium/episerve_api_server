@@ -121,26 +121,6 @@ def test_target_preview_updates_only_a_missing_image_on_the_expected_final_manif
     assert not store.set_target_preview(3, {"image": "png"}, expected_commit="ab" * 32)
 
 
-def test_definition_pointer_preserves_data_pins_and_concurrent_manifest_fields(monkeypatch):
-    """Attach only an absent descriptor pointer to the expected active final row.
-
-    Args:
-        monkeypatch: Fixture providing a fake metadata update connection.
-    """
-    conn = _use(monkeypatch, ([], 1, None))
-    pointer = {"component": "benchmark-definition.json", "commit": "cd" * 32}
-    assert store.set_definition(3, pointer, expected_commit="ab" * 32)
-    sql, params = conn.executed[0]
-    assert "JSON_SET(materialized, '$.definition'" in sql
-    assert "JSON_EXTRACT(materialized, '$.definition') IS NULL" in sql
-    assert "JSON_UNQUOTE(JSON_EXTRACT(materialized, '$.commit')) = %s" in sql
-    assert "finalized_at IS NOT NULL" in sql and "retired_at IS NULL" in sql
-    assert params[1:] == (3, "ab" * 32)
-    assert conn.commits == 1 and conn.closed
-    _use(monkeypatch, ([], 0, None))
-    assert not store.set_definition(3, pointer, expected_commit="ab" * 32)
-
-
 def test_create_draft_stores_the_creator(monkeypatch):
     conn = _use(monkeypatch, ([], 1, 7))
     assert store.create_draft("Flu", None, BENCH, created_by=18) == 7

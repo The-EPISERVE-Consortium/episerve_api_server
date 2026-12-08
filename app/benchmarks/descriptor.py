@@ -96,38 +96,6 @@ def spec_errors(document: dict, *, allow_missing_conforms_to: bool = False) -> l
     return [str(e) for e in errors]
 
 
-def migrate(data: bytes, *, files_commit: str) -> bytes | None:
-    """Rewrite a definition written before the spec so that it conforms to it.
-
-    Only three things change: ``conformsTo`` is added, ``generated_files.commit`` is set to the
-    commit holding the data files when it is missing (so the pin does not move to the commit of the
-    rewritten file), and ``exported_at`` becomes the time of the migration.
-
-    Args:
-        data: The current definition bytes.
-        files_commit: The lakeFS commit of the generated input and reference files.
-
-    Returns:
-        The new bytes, or None when the definition already names the spec.
-
-    Raises:
-        DefinitionError: The file is not a version-1 definition or the commit is invalid.
-    """
-    document = json.loads(data)
-    if document.get("kind") != KIND or document.get("schema_version") != SCHEMA_VERSION:
-        raise DefinitionError("Unsupported benchmark descriptor kind or schema version")
-    if document.get("conformsTo") == CONFORMS_TO:
-        return None
-    if not _COMMIT.fullmatch(files_commit or ""):
-        raise DefinitionError("An exact commit of the generated files is required")
-    document["conformsTo"] = CONFORMS_TO
-    files = document.get("generated_files")
-    if isinstance(files, dict) and not files.get("commit"):
-        files["commit"] = files_commit
-    document["exported_at"] = datetime.now(timezone.utc).isoformat()
-    return _serialize(document)
-
-
 def file_metadata(qid: str, data: bytes) -> dict:
     """Describe the JSON component for the FDO and database manifest.
 

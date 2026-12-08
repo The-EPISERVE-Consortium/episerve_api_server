@@ -70,16 +70,6 @@ def derived_from(source_qids: list[str], sources: list[dict] | None, commit: str
     return entries
 
 
-def with_conforms_to(document: dict) -> dict:
-    """The FDO record naming the FDO spec in ``conformsTo``, right after ``@type`` (as ``build_fdo`` writes it).
-
-    Records written before the platform named the spec get it added; nothing else changes.
-    """
-    rest = {key: value for key, value in document.items() if key != "conformsTo"}
-    head = {key: rest.pop(key) for key in ("@context", "@id", "@type") if key in rest}
-    return {**head, "conformsTo": FDO_CONFORMS_TO, **rest}
-
-
 def build_fdo(
     *, qid: str, benchmark_id: int, benchmark_name: str, files: dict[str, dict], benchmark: Benchmark,
     source_qids: list[str], description: str, sources: list[dict] | None = None,
