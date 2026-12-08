@@ -123,7 +123,7 @@ def _components(fdo: dict) -> list[str]:
 
 
 def kind_of(fdo: dict) -> str:
-    """``run``, ``benchmark``, ``model``, ``card`` (a pathogen card) or ``dataset``."""
+    """``run``, ``benchmark``, ``model``, ``card`` (a pathogen card), ``scenario`` (a scenario card) or ``dataset``."""
     provenance = fdo.get("provenance") or {}
     profile = fdo.get("profile") or {}
     if provenance.get("@type") == "prov:Activity" or "prov:used" in provenance:
@@ -132,6 +132,8 @@ def kind_of(fdo: dict) -> str:
         return "benchmark"
     if profile.get("additionalType") == "pathogen-card":
         return "card"
+    if profile.get("additionalType") == "scenario-card":
+        return "scenario"
     if profile.get("@type") == "SoftwareApplication" or str((fdo.get("kernel") or {}).get("digitalObjectType", "")).endswith("SoftwareApplication"):
         return "model"
     return "dataset"
@@ -181,6 +183,19 @@ def event_for(qid: str, fdo: dict, version: str | None = None) -> tuple[dict | N
     when = provenance.get("prov:endedAtTime") or provenance.get("prov:generatedAtTime") or kernel.get("modified") or ""
     if kind in ("model", "card"):      # software, or written by hand: nothing produced it from data
         return None, []
+
+    if kind == "scenario":
+        # written by hand, but from the pathogen card it pins, which its record names in prov:wasDerivedFrom
+        # as {"@id": <QID>, "schema:name": "pathogen-card.json", "schema:version": <commit>}
+        sources = provenance.get("prov:wasDerivedFrom") or []
+        parsed = [parse_input(s) for s in (sources if isinstance(sources, list) else [sources])]
+        parsed = [p for p in parsed if p[1]]
+        if not parsed:
+            return None, []
+        outputs = [_dataset(qid, name, version) for name in _components(fdo)]
+        return (_event(qid, kind, f"scenario-card/{profile.get('name') or qid}", "SCENARIO", when,
+                       [p[0] for p in parsed], outputs),
+                _parents(parsed))
 
     if kind == "run":
         agent = provenance.get("prov:wasAssociatedWith") or {}

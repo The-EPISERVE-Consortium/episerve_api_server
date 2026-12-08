@@ -1,6 +1,6 @@
 # Using the API
 
-The API answers JSON. Reading the catalog, the leaderboards and the pathogen cards needs no
+The API answers JSON. Reading the catalog, the leaderboards and the pathogen and scenario cards needs no
 login. Starting runs and changing benchmarks or pathogen cards needs a token of a user with the
 right for it.
 

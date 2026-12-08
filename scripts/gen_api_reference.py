@@ -25,7 +25,7 @@ documentation at <https://api.episerve.zib.de/docs>; the machine-readable descri
 user with that right (`admin` includes every right); *login optional* = more is shown with a
 login. See [Users and rights](operations.md#users-and-rights).
 """
-ORDER = ["datasets", "models", "model-runs", "benchmarks", "pathogen cards", "specs", "lineage", "auth"]
+ORDER = ["datasets", "models", "model-runs", "benchmarks", "pathogen cards", "scenario cards", "specs", "lineage", "auth"]
 
 
 def _app():

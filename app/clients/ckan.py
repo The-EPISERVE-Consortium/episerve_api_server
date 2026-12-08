@@ -122,6 +122,46 @@ def list_pathogen_cards() -> list[dict]:
     return cards
 
 
+def list_scenario_cards() -> list[dict]:
+    """Return the scenario cards from CKAN (type-scenario-card group), drafts included."""
+    cards = []
+    for pkg in _group_packages("type-scenario-card"):
+        extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
+        qid = extras.get("qid", "")
+        card_url = next((r["url"] for r in pkg.get("resources", []) if r.get("name") == "scenario-card.json"), "")
+        population = extras.get("population", "")
+        groups = extras.get("age_groups", "")
+        cards.append({
+            "qid": qid,
+            "name": pkg.get("title", ""),
+            "description": pkg.get("notes", ""),
+            "status": extras.get("card_status", ""),
+            "card_version": extras.get("card_version", ""),
+            "scenario_id": extras.get("scenario_id", ""),
+            "start_date": extras.get("start_date", ""),
+            "data_cutoff": extras.get("data_cutoff", ""),
+            "purpose": extras.get("purpose", ""),
+            "location": extras.get("location", ""),
+            "pathogen": extras.get("pathogen", ""),
+            "pathogen_card_qid": extras.get("pathogen_card_qid", ""),
+            "pathogen_card_commit": extras.get("pathogen_card_commit", ""),
+            "subtype": extras.get("subtype", ""),
+            "parameters": [p for p in extras.get("parameters", "").split(",") if p],
+            "population": int(population) if population.isdigit() else None,
+            "age_groups": int(groups) if groups.isdigit() else 0,
+            "initial_states": [s for s in extras.get("initial_states", "").split(",") if s],
+            "license": pkg.get("license_id") or "",
+            "access": extras.get("access", ""),
+            "card_valid": {"true": True, "false": False}.get(extras.get("scenario_card_valid")),
+            "last_modified": extras.get("modified", ""),
+            # the lakeFS commit the catalog links to
+            "version": parse_qs(urlsplit(card_url).query).get("version", [""])[0],
+            "card_url": card_url,
+            "doip_url": _doip_url(qid) if qid else "",
+        })
+    return cards
+
+
 def list_processed_datasets() -> list[dict]:
     """Return processed datasets from CKAN (type-raw-data group)."""
     datasets = []

@@ -28,10 +28,10 @@ flowchart LR
   P -- sync --> C
 ```
 
-- **CKAN** (`data.episerve.zib.de`) is the catalog. Lists of datasets, models, runs and
-  pathogen cards come from it.
+- **CKAN** (`data.episerve.zib.de`) is the catalog. Lists of datasets, models, runs,
+  pathogen cards and scenario cards come from it.
 - **lakeFS** (`lake-episerve.zib.de`) stores the data, the run results, the generated benchmark
-  files and the pathogen cards, each in its own repository.
+  files and the pathogen and scenario cards, each in its own repository.
 - **The DOIP server** serves FDOs (the metadata records) and their files.
 - **Prefect** runs the model runs and the flows that copy new objects from lakeFS into CKAN.
 - **MariaDB** holds the users, the benchmarks and their leaderboards, and preview caches.
@@ -41,7 +41,7 @@ flowchart LR
 - [Using the API](using-the-api.md): logging in, rights, errors.
 - [API reference](api-reference.md): every endpoint, generated from the code.
 - [Models and runs](model-runs.md), [Benchmarks](benchmarks.md),
-  [Pathogen cards](pathogen-cards.md), [Specs and lineage](specs-and-lineage.md): how each part
+  [Pathogen cards](pathogen-cards.md), [Scenario cards](scenario-cards.md), [Specs and lineage](specs-and-lineage.md): how each part
   works.
 - [Web interface](web-ui.md): the pages and how their code is organised.
 - [Running locally](development.md) and [Operations](operations.md): for developers and

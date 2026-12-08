@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from nicegui import ui
-from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards
+from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards, scenario_cards
 from app.config import settings
 from app.secrets import require_secret
 from app.ui.footer import FOOTER_CSS, footer_html
@@ -26,6 +26,7 @@ app.include_router(benchmarks.router)
 app.include_router(specs.router)
 app.include_router(lineage.router)
 app.include_router(pathogen_cards.router)
+app.include_router(scenario_cards.router)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)

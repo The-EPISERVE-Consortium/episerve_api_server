@@ -65,6 +65,49 @@ class PathogenCardDocument(PathogenCard):
     categories: list[dict[str, Any]] = []    # the parameter categories, in display order
 
 
+class ScenarioCard(BaseModel):
+    """A scenario card as the catalog lists it."""
+
+    qid: str
+    name: str
+    description: str = ""
+    status: str                          # draft or published
+    card_version: str = ""
+    scenario_id: str = ""
+    start_date: str = ""
+    data_cutoff: str = ""
+    purpose: str = ""
+    location: str = ""                   # scheme:code
+    pathogen: str = ""
+    pathogen_card_qid: str = ""          # empty for a scenario without a pathogen card
+    pathogen_card_commit: str = ""
+    subtype: str = ""
+    parameters: list[str] = []
+    population: int | None = None
+    age_groups: int = 0                  # number of age groups; 0: none
+    initial_states: list[str] = []
+    license: str = ""
+    access: str = ""
+    card_valid: bool | None = None       # None: not checked
+    last_modified: str = ""
+    version: str = ""                    # lakeFS commit the catalog links to
+    card_url: str = ""
+    doip_url: str = ""
+
+
+class ScenarioCardDocument(ScenarioCard):
+    """A scenario card with its document (spec scenario-card of episerve_specs) at ``version``.
+
+    ``issues`` holds the issues of the document and, for a scenario that pins a pathogen card, those of
+    checking it against that card at the pinned commit (``pathogen_card_checked``).
+    """
+
+    card: dict[str, Any]
+    valid: bool
+    issues: list[dict[str, Any]] = []
+    pathogen_card_checked: bool = False
+
+
 class PathogenCardEvidence(BaseModel):
     qid: str
     status: str
