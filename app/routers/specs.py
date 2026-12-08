@@ -56,10 +56,10 @@ def get_schema(spec: str, version: str):
     "/validate/{spec}",
     response_model=ValidationResult,
     openapi_extra={"requestBody": {"required": True, "content": {"application/json": {
-        "schema": {"type": "object", "description": "The document, e.g. a model's fdo.json"}}}}},
+        "schema": {"type": "object", "description": "The document, e.g. a model's model-card.json"}}}}},
 )
 async def validate_document(spec: str, request: Request, version: str | None = None):
-    """Validate a JSON document (the request body) against a spec, e.g. a model's fdo.json against ``model-card``.
+    """Validate a JSON document (the request body) against a spec, e.g. a model's model-card.json against ``model-card``.
 
     The version is ``version`` if given, else the one the document's ``conformsTo`` names, else the newest.
     """

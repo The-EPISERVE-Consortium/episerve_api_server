@@ -9,7 +9,7 @@ them:
 - `GET /schemas` lists every spec, its versions and their schema URLs.
 - `GET /schemas/{spec}/v{N}.json` serves the JSON Schema at exactly the URL a document names in
   `conformsTo`, e.g. <https://api.episerve.zib.de/schemas/model-card/v1.json>.
-- `POST /validate/{spec}` validates the JSON body, e.g. a model's `fdo.json` against
+- `POST /validate/{spec}` validates the JSON body, e.g. a model's `model-card.json` against
   `model-card`. The version is `?version=N`, else the one the document's `conformsTo` names,
   else the newest. The answer is the same as that of the `episerve-validate` command of
   episerve_specs: `spec`, `version`, `schema`, `valid` (no errors; warnings are allowed) and
