@@ -380,6 +380,19 @@ def finish(document: dict, fdo: dict, change: Change, at: str | None = None) -> 
     return f"{before} -> {after}" if before != after else None
 
 
+def card_component() -> dict:
+    """The card's entry in the FDO's ``fdo:hasComponent``, naming the pathogen-card spec it follows."""
+    return {"@id": f"components/{CARD_FILE}", "componentId": CARD_FILE, "mediaType": "application/json",
+            "conformsTo": CONFORMS_TO}
+
+
+def name_card_spec(fdo: dict) -> None:
+    """Let the card's component entry name the pathogen-card spec (records written before it did not)."""
+    for component in _dict(fdo.get("kernel")).get("fdo:hasComponent") or []:
+        if isinstance(component, dict) and component.get("componentId") == CARD_FILE:
+            component["conformsTo"] = CONFORMS_TO
+
+
 def new_card(name: str, display_name: str, description: str, license_id: str, card: dict,
              at: str | None = None) -> tuple[str, dict, dict, Change]:
     """A new card and its FDO: QID from the name, draft, version 0.1.0, every record numbered and unchecked."""
@@ -409,8 +422,7 @@ def new_card(name: str, display_name: str, description: str, license_id: str, ca
         "kernel": {
             "@id": qid, "digitalObjectType": "https://schema.org/Dataset", "primaryIdentifier": qid,
             "kernelVersion": "v1", "immutable": False, "modified": at,
-            "fdo:hasComponent": [{"@id": f"components/{CARD_FILE}", "componentId": CARD_FILE,
-                                  "mediaType": "application/json"}],
+            "fdo:hasComponent": [card_component()],
         },
         "profile": {
             "@context": "https://schema.org/", "@type": "Dataset", "@id": qid, "name": name,

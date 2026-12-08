@@ -16,6 +16,8 @@ from app.benchmarks.definition import Benchmark
 from app.config import settings
 
 FDO_CONFORMS_TO = schema_url("fdo", "1")
+DEFINITION_FILE = "benchmark-definition.json"
+DEFINITION_CONFORMS_TO = schema_url("benchmark-definition", "1")
 
 
 def shard(qid: str) -> str:
@@ -109,7 +111,8 @@ def build_fdo(
             "modified": now,
             "fdo:hasComponent": [
                 {"@id": f"#{info['component']}", "componentId": info["component"],
-                 "mediaType": info.get("media_type", "application/vnd.apache.parquet")}
+                 "mediaType": info.get("media_type", "application/vnd.apache.parquet"),
+                 **({"conformsTo": DEFINITION_CONFORMS_TO} if info["component"] == DEFINITION_FILE else {})}
                 for info in files.values()
             ],
         },

@@ -127,6 +127,7 @@ def _commit_locked(qid: str, card: dict, fdo: dict, change: Change, user, card_r
         + f" ({user.name})"
     metadata = {"episerve_user": user.name, "episerve_user_id": str(user.id),
                 "operation": change.operation, "records": ",".join(change.records)}
+    edit.name_card_spec(fdo)
     return store.write(qid, card, fdo, message, metadata, indent=store.indent_of(card_raw_read))
 
 

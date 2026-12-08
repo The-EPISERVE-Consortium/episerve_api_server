@@ -107,6 +107,19 @@ def test_create_makes_a_numbered_unchecked_draft(lake):
     assert meta["episerve_user_id"] == "2" and meta["operation"] == "create"
 
 
+def test_an_edit_lets_an_older_record_name_the_card_spec(lake):
+    qid = create(lake)["qid"]
+    fdo_path, _ = store.paths(qid)
+    older = lake.fdo(qid)
+    older["kernel"]["fdo:hasComponent"][0].pop("conformsTo")        # as records were written before
+    lake.commits[lake.head][fdo_path] = store.dump_fdo(older)
+    response = client.patch(f"/pathogen-cards/{qid}/records/ev-0001", json={"notes": "Table 2."},
+                            headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    component = lake.fdo(qid)["kernel"]["fdo:hasComponent"][0]
+    assert component["conformsTo"] == "https://api.episerve.zib.de/schemas/pathogen-card/v1.json"
+
+
 def test_create_twice_is_a_conflict(lake):
     create(lake)
     body = {"name": NAME, "display_name": "T", "license": "cc-by", "card": CONTENT}

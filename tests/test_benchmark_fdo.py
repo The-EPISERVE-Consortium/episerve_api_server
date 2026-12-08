@@ -67,5 +67,9 @@ def test_the_description_follows_the_fdo_spec_of_episerve_specs(monkeypatch):
         source_qids=["Q1"], description="d", sources=sources))
     assert document["conformsTo"] == "https://api.episerve.zib.de/schemas/fdo/v1.json"   # like a pathogen card's record
     assert list(document)[:4] == ["@context", "@id", "@type", "conformsTo"]
+    components = {c["componentId"]: c for c in document["kernel"]["fdo:hasComponent"]}
+    assert components["benchmark-definition.json"]["conformsTo"] == \
+        "https://api.episerve.zib.de/schemas/benchmark-definition/v1.json"            # like a pathogen card's file
+    assert "conformsTo" not in components["input.parquet"] and "conformsTo" not in components["reference.parquet"]
     result = validate(document)
     assert result.spec == "fdo" and result.valid and not result.warnings, [str(i) for i in result.issues]

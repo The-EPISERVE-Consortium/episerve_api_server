@@ -11,7 +11,9 @@ At finalization, one lakeFS commit in the configured `benchmarks` repository con
 
 The FDO names the FDO spec in `conformsTo`
 (`https://api.episerve.zib.de/schemas/fdo/v1.json`), as a pathogen card's record does,
-lists the descriptor as `application/json` and records its SHA-256 checksum in
+lists the descriptor as `application/json` with
+`"conformsTo": "https://api.episerve.zib.de/schemas/benchmark-definition/v1.json"` on its
+component entry, and records its SHA-256 checksum in
 `profile.episerveBenchmark.files.definition`. The FDO spec requires this component for a
 benchmark, as it requires `pathogen-card.json` for a pathogen card. The API exposes its versioned
 download URL under `GET /benchmarks/{id}` → `generated_files.definition.url`.

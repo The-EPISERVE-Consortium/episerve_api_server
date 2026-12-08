@@ -267,6 +267,19 @@ def test_new_card_is_a_valid_draft_with_a_valid_fdo():
     assert meta["kernel"]["modified"] == AT
     assert validate(card, spec="pathogen-card").valid, validate(card, spec="pathogen-card").to_dict()
     assert validate(meta, spec="fdo").valid, validate(meta, spec="fdo").to_dict()
+    assert meta["kernel"]["fdo:hasComponent"] == [{
+        "@id": "components/pathogen-card.json", "componentId": "pathogen-card.json", "mediaType": "application/json",
+        "conformsTo": "https://api.episerve.zib.de/schemas/pathogen-card/v1.json"}]
+
+
+def test_an_older_record_names_the_card_spec_and_nothing_else_changes():
+    older = {"kernel": {"fdo:hasComponent": [
+        {"@id": "components/pathogen-card.json", "componentId": "pathogen-card.json", "mediaType": "application/json"},
+        {"@id": "components/other.json", "componentId": "other.json"}]}}
+    edit.name_card_spec(older)
+    card, other = older["kernel"]["fdo:hasComponent"]
+    assert card["conformsTo"] == edit.CONFORMS_TO and "conformsTo" not in other
+    edit.name_card_spec({})                                        # a malformed record is left alone
 
 
 @pytest.mark.parametrize("name", ["influenza", "pathogen-card-Influenza", "pathogen-card-a b", ""])
