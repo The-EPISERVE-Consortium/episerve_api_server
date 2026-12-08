@@ -1,0 +1,260 @@
+"""Writing scenario cards through the API (lakeFS and Prefect replaced by fakes)."""
+
+import copy
+import hashlib
+import json
+from importlib import resources
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.pathogen_cards import store as pathogen_store
+from app.scenario_cards import actions, store
+from tests.conftest import ADMIN
+from tests.fakes import bearer, install_users, make_user
+
+client = TestClient(app)
+
+EDITOR = make_user(2, rights=("scenario-cards",), email="e@example.org")
+READER = make_user(3, rights=("pathogen-cards",), email="r@example.org")
+PATHOGEN_QID = "Q8256210769484"
+PINNED = "7eeeb7e4c729e658485c8bf42a2168e1f7ef49135a6f3ed719cefa54aae8bc6b"
+PATHOGEN_CARD = json.dumps({
+    "card": {"card_version": "0.3.0", "status": "published"},
+    "subtypes": [{"id": "delta", "name": "Delta"}],
+    "records": [{"id": "ev-0126", "parameter": "reproduction_number", "subtype": "delta"},
+                {"id": "ev-0122", "parameter": "latent_period", "subtype": "delta"}],
+}).encode()
+
+
+def example(name):
+    return json.loads(resources.files("episerve_specs.specs.scenario_card").joinpath(
+        f"examples/{name}.json").read_text(encoding="utf-8"))
+
+
+DELTA = example("covid-delta-homogeneous-1m")
+DELTA["pathogen"]["card"]["sha256"] = hashlib.sha256(PATHOGEN_CARD).hexdigest()
+BERLIN = example("berlin-omicron-2022-08")
+QID = "Q2455992909918"
+
+
+class FakeLake:
+    """A branch with commits; each commit is a full copy of the files."""
+
+    def __init__(self):
+        self.commits = {"0" * 64: {}}
+        self.order = ["0" * 64]
+        self.messages = {}
+
+    @property
+    def head(self):
+        return self.order[-1]
+
+    def read_raw(self, qid, commit):
+        files = self.commits[commit]
+        fdo_path, card_path = store.paths(qid)
+        return files.get(fdo_path), files.get(card_path)
+
+    def write(self, qid, card, fdo, message, metadata, indent=2):
+        fdo_path, card_path = store.paths(qid)
+        files = {**self.commits[self.head], card_path: store.dump_card(card, indent), fdo_path: store.dump_fdo(fdo)}
+        commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
+        self.commits[commit], self.messages[commit] = files, (message, metadata)
+        self.order.append(commit)
+        return commit
+
+    def card(self, qid=QID):
+        return json.loads(self.read_raw(qid, self.head)[1])
+
+    def fdo(self, qid=QID):
+        return json.loads(self.read_raw(qid, self.head)[0])
+
+
+@pytest.fixture
+def lake(monkeypatch):
+    fake = FakeLake()
+    monkeypatch.setattr(store, "head", lambda: fake.head)
+    monkeypatch.setattr(store, "read_raw", fake.read_raw)
+    monkeypatch.setattr(store, "write", fake.write)
+    monkeypatch.setattr(store, "history", lambda qid, limit=200: [
+        {"version": c, "at": 0, "message": fake.messages[c][0], "user": fake.messages[c][1]["episerve_user"],
+         "operation": fake.messages[c][1]["operation"]} for c in reversed(fake.order[1:])])
+    pathogen = {(PATHOGEN_QID, PINNED): PATHOGEN_CARD}
+    monkeypatch.setattr(pathogen_store, "read_raw",
+                        lambda qid, commit: (b"{}", pathogen.get((qid, commit))) if (qid, commit) in pathogen
+                        else (None, None))
+    syncs = []
+    monkeypatch.setattr(actions, "_start_sync", lambda: syncs.append(1) or "started")
+    install_users(monkeypatch, ADMIN, EDITOR, READER)
+    fake.syncs, fake.pathogen = syncs, pathogen
+    return fake
+
+
+def create(card=DELTA, user=EDITOR, expect=201, **extra):
+    body = {"display_name": "Scenario card: Delta", "description": "About it.", "card": card, **extra}
+    response = client.post("/scenario-cards", json=body, headers=bearer(user))
+    assert response.status_code == expect, response.text
+    return response.json()
+
+
+def test_writes_need_the_right(lake):
+    body = {"display_name": "T", "card": DELTA}
+    assert client.post("/scenario-cards", json=body).status_code == 401
+    assert client.post("/scenario-cards", json=body, headers=bearer(READER)).status_code == 403
+    assert client.post("/scenario-cards", json=body, headers=bearer(ADMIN)).status_code == 201
+    assert lake.syncs == [1]
+
+
+def test_create_makes_a_draft_with_its_record(lake):
+    card = copy.deepcopy(DELTA)
+    card["card"] = {"card_version": "9.9.9", "status": "published"}     # set by the server
+    answer = create(card)
+    assert answer["qid"] == QID and answer["status"] == "draft" and answer["card_version"] == "0.1.0"
+    assert answer["valid"] and answer["issues"] == [] and answer["sync"] == "started"
+    fdo = lake.fdo()
+    assert fdo["profile"]["name"] == "scenario-card-covid-delta-homogeneous-1m"
+    assert fdo["profile"]["license"] == "cc-zero" and fdo["profile"]["additionalType"] == "scenario-card"
+    assert fdo["provenance"]["prov:wasDerivedFrom"] == {"@id": PATHOGEN_QID, "schema:name": "pathogen-card.json",
+                                                        "schema:version": PINNED}
+    assert lake.card()["card"] == {"card_version": "0.1.0", "status": "draft"}
+    message, meta = lake.messages[lake.head]
+    assert message == f"{QID}: create ({EDITOR.name})" and meta["operation"] == "create"
+
+
+def test_the_record_is_valid_against_the_fdo_spec(lake):
+    from episerve_specs import validate
+    create()
+    assert validate(lake.fdo(), spec="fdo").valid
+
+
+def test_a_scenario_without_a_pathogen_card_has_no_source(lake):
+    answer = create(BERLIN)
+    assert answer["valid"] and "prov:wasDerivedFrom" not in lake.fdo(answer["qid"])["provenance"]
+
+
+def test_create_twice_is_a_conflict(lake):
+    create()
+    create(expect=409)
+
+
+def test_dry_run_writes_nothing(lake):
+    response = client.post("/scenario-cards?dry_run=true", json={"display_name": "T", "card": DELTA},
+                           headers=bearer(EDITOR))
+    assert response.status_code == 201 and response.json()["card"]["card"]["status"] == "draft"
+    assert lake.order == ["0" * 64] and lake.syncs == []
+
+
+@pytest.mark.parametrize("change,path", [
+    (lambda c: c["pathogen"]["card"].update(sha256="0" * 64), "pathogen/card/sha256"),
+    (lambda c: c["pathogen"]["card"].update(commit="1" * 64), "pathogen/card"),
+    (lambda c: c["pathogen"]["parameters"]["latent_period"].update(record="ev-0126"),
+     "pathogen/parameters/latent_period/record"),
+    (lambda c: c["population"].pop("count"), None),
+])
+def test_an_invalid_card_is_refused_and_nothing_written(lake, change, path):
+    card = copy.deepcopy(DELTA)
+    change(card)
+    answer = create(card, expect=422)
+    errors = [i for i in answer["detail"]["issues"] if i["severity"] == "error"]
+    assert errors and (path is None or errors[0]["path"] == path)
+    assert lake.order == ["0" * 64]
+
+
+def test_a_card_without_a_scenario_id_is_refused(lake):
+    card = copy.deepcopy(DELTA)
+    del card["scenario"]["id"]
+    assert "scenario.id" in create(card, expect=422)["detail"]
+
+
+def test_export_edit_and_put(lake):
+    create()
+    stored = client.get(f"/scenario-cards/{QID}/document").json()
+    card = stored["card"]
+    card["population"]["count"] = 2000000
+    response = client.put(f"/scenario-cards/{QID}/document?base={stored['version']}", json=card,
+                          headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    assert response.json()["card_version"] == "0.2.0" and lake.card()["population"]["count"] == 2000000
+    # the same base again: the card changed since then
+    again = client.put(f"/scenario-cards/{QID}/document?base={stored['version']}", json=card, headers=bearer(EDITOR))
+    assert again.status_code == 409
+
+
+def test_put_keeps_status_and_refuses_a_new_id(lake):
+    create()
+    stored = client.get(f"/scenario-cards/{QID}/document").json()
+    card = copy.deepcopy(stored["card"])
+    card["card"]["status"] = "published"
+    client.put(f"/scenario-cards/{QID}/document?base={stored['version']}", json=card, headers=bearer(EDITOR))
+    assert lake.card()["card"]["status"] == "draft"
+    card["scenario"]["id"] = "another"
+    response = client.put(f"/scenario-cards/{QID}/document?base={lake.head}", json=card, headers=bearer(EDITOR))
+    assert response.status_code == 422 and "cannot change" in response.text
+
+
+def test_put_follows_a_new_pin(lake):
+    create()
+    newer = "2" * 64
+    lake.pathogen[(PATHOGEN_QID, newer)] = PATHOGEN_CARD
+    card = copy.deepcopy(lake.card())
+    card["pathogen"]["card"]["commit"] = newer
+    client.put(f"/scenario-cards/{QID}/document?base={lake.head}", json=card, headers=bearer(EDITOR))
+    assert lake.fdo()["provenance"]["prov:wasDerivedFrom"]["schema:version"] == newer
+
+
+def test_update_the_catalog_entry(lake):
+    create()
+    response = client.patch(f"/scenario-cards/{QID}", json={"display_name": "New title", "license": "cc-by"},
+                            headers=bearer(EDITOR))
+    assert response.status_code == 200 and response.json()["card_version"] == "0.1.1"
+    assert lake.fdo()["profile"]["display_name"] == "New title"
+    assert client.patch(f"/scenario-cards/{QID}", json={"name": "x"}, headers=bearer(EDITOR)).status_code == 422
+
+
+def test_publish_and_withdraw(lake):
+    create()
+    response = client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR))
+    assert response.status_code == 200 and response.json()["status_changed"] == "draft -> published"
+    assert response.json()["card_version"] == "0.1.0"
+    assert client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).status_code == 422
+    response = client.post(f"/scenario-cards/{QID}/withdraw", json={"reason": "wrong population"},
+                           headers=bearer(EDITOR))
+    assert response.json()["status"] == "draft"
+    assert lake.messages[lake.head][0] == f"{QID}: withdraw: wrong population ({EDITOR.name})"
+
+
+def test_publishing_with_a_draft_pathogen_card_is_a_warning(lake):
+    draft = json.loads(PATHOGEN_CARD)
+    draft["card"]["status"] = "draft"
+    content = json.dumps(draft).encode()
+    lake.pathogen[(PATHOGEN_QID, PINNED)] = content
+    card = copy.deepcopy(DELTA)
+    card["pathogen"]["card"]["sha256"] = hashlib.sha256(content).hexdigest()
+    create(card)
+    answer = client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).json()
+    assert answer["status"] == "published" and [i["severity"] for i in answer["issues"]] == ["warning"]
+
+
+def test_a_card_changed_by_hand_meanwhile_is_a_conflict(lake, monkeypatch):
+    create()
+    real = lake.read_raw
+    calls = []
+
+    def changing(qid, commit):
+        calls.append(1)
+        fdo, card = real(qid, commit)
+        return (fdo, card + b" ") if len(calls) > 1 else (fdo, card)
+
+    monkeypatch.setattr(store, "read_raw", changing)
+    assert client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).status_code == 409
+
+
+def test_unknown_card_and_history(lake):
+    assert client.post("/scenario-cards/Q1/publish", headers=bearer(EDITOR)).status_code == 404
+    assert client.get("/scenario-cards/Q1/document").status_code == 404
+    create()
+    client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR))
+    history = client.get(f"/scenario-cards/{QID}/history", headers=bearer(EDITOR)).json()
+    assert [h["operation"] for h in history] == ["publish", "create"]
+    assert client.get(f"/scenario-cards/{QID}/history").status_code == 401

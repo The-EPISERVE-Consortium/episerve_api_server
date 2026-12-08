@@ -19,6 +19,7 @@ secrets from the cluster.
 | `LAKEFS_MODELS_REPO` | `models` | |
 | `LAKEFS_BENCHMARKS_REPO` | `benchmarks` | generated benchmark files |
 | `LAKEFS_PATHOGEN_CARDS_REPO` | `pathogen-cards` | written by the pathogen card endpoints |
+| `LAKEFS_SCENARIO_CARDS_REPO` | `scenario-cards` | written by the scenario card endpoints |
 | `LAKEFS_BRANCH` | `main` | |
 | `CKAN_URL` | `https://data.episerve.zib.de` | |
 | `CKAN_API_TOKEN` | — | secret `ckan-credentials` |
@@ -28,6 +29,7 @@ secrets from the cluster.
 | `PREFECT_MODEL_RUNNER_DEPLOYMENT` | `model-pipeline/model-runner` | |
 | `PREFECT_ORCHESTRATOR_DEPLOYMENT` | `blackboard-orchestrator/blackboard-orchestrator` | the "Run Orchestrator" button |
 | `PREFECT_PATHOGEN_CARD_SYNC_DEPLOYMENT` | `sync-ckan-with-lakefs-pathogencards/sync-ckan-with-lakefs-pathogen-cards` | started after a card changed; empty: not started |
+| `PREFECT_SCENARIO_CARD_SYNC_DEPLOYMENT` | `sync-ckan-with-lakefs-scenariocards/sync-ckan-with-lakefs-scenario-cards` | started after a scenario card changed; empty: not started |
 | `PREFECT_UI_URL` | `https://prefect.episerve.zib.de/v2` | links to flow runs |
 | `MARIADB_HOST` | — | |
 | `BLACKBOARD_DB`, `BLACKBOARD_USER`, `BLACKBOARD_PASSWORD` | `agent_blackboard`, —, — | password: secret `blackboard-credentials` |
@@ -43,7 +45,8 @@ secrets from the cluster.
 |---|---|
 | `GET /datasets`, `GET /models`, `GET /model-runs*` | CKAN (`ckan.ckan.svc.cluster.local` in the cluster) |
 | `GET /pathogen-cards*` | CKAN, and the DOIP server for a card's document |
-| writing pathogen cards | lakeFS, then Prefect (sync) |
+| `GET /scenario-cards*` | CKAN, and the DOIP server for a card's document and its pinned pathogen card |
+| writing pathogen and scenario cards | lakeFS, then Prefect (sync) |
 | `POST /model-runs` | Prefect (`prefect-server.default.svc.cluster.local:4200` in the cluster) |
 | benchmarks, leaderboards, users, preview caches | MariaDB |
 

@@ -14,6 +14,8 @@ class Settings:
     lakefs_benchmarks_repo: str = os.environ.get("LAKEFS_BENCHMARKS_REPO", "benchmarks")
     # the repository of the pathogen cards (written by the pathogen card endpoints)
     lakefs_pathogen_cards_repo: str = os.environ.get("LAKEFS_PATHOGEN_CARDS_REPO") or "pathogen-cards"
+    # the repository of the scenario cards (written by the scenario card endpoints)
+    lakefs_scenario_cards_repo: str = os.environ.get("LAKEFS_SCENARIO_CARDS_REPO") or "scenario-cards"
     lakefs_branch: str = os.environ.get("LAKEFS_BRANCH", "main")
 
     # CKAN
@@ -34,6 +36,11 @@ class Settings:
     prefect_pathogen_card_sync_deployment: str = os.environ.get(
         "PREFECT_PATHOGEN_CARD_SYNC_DEPLOYMENT",
         "sync-ckan-with-lakefs-pathogencards/sync-ckan-with-lakefs-pathogen-cards",
+    )
+    # started after a scenario card changed; empty: not started
+    prefect_scenario_card_sync_deployment: str = os.environ.get(
+        "PREFECT_SCENARIO_CARD_SYNC_DEPLOYMENT",
+        "sync-ckan-with-lakefs-scenariocards/sync-ckan-with-lakefs-scenario-cards",
     )
     # Public UI base for linking to a flow run: <base>/runs/flow-run/<id>.
     # NOT derived from PREFECT_API_URL -- in-cluster that's an internal

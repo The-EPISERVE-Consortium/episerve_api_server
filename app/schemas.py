@@ -271,6 +271,40 @@ class PathogenCardHistoryEntry(BaseModel):
     records: list[str] = []
 
 
+class ScenarioCardCreate(BaseModel):
+    """A new scenario card: the QID comes from its scenario.id; the server adds status, version and the FDO."""
+
+    display_name: str                    # the title in the catalog
+    description: str = ""
+    license: str = "cc-zero"             # a catalog licence id
+    card: dict[str, Any]                 # scenario, pathogen, population (spec scenario-card)
+
+
+class ScenarioCardChange(BaseModel):
+    """The result of a write: the same ``version``, ``status``, ``valid`` and ``issues`` as a read."""
+
+    qid: str
+    version: str                         # the lakeFS commit with the change (with dry_run: the head)
+    card_version: str = ""
+    status: str
+    status_changed: str | None = None    # e.g. "draft -> published"
+    operation: str
+    valid: bool
+    issues: list[dict[str, Any]] = []    # warnings (a change with errors is refused)
+    dry_run: bool = False
+    sync: str = ""                       # whether the catalog sync was started
+    card: dict[str, Any] | None = None   # with dry_run: the card as it would be stored
+    fdo: dict[str, Any] | None = None
+
+
+class ScenarioCardHistoryEntry(BaseModel):
+    version: str
+    at: int                              # Unix time
+    message: str
+    user: str
+    operation: str = ""
+
+
 class ConfigCheckRequest(BaseModel):
     config: dict[str, Any]
 

@@ -1,7 +1,7 @@
 # Using the API
 
 The API answers JSON. Reading the catalog, the leaderboards and the pathogen and scenario cards needs no
-login. Starting runs and changing benchmarks or pathogen cards needs a token of a user with the
+login. Starting runs and changing benchmarks, pathogen or scenario cards needs a token of a user with the
 right for it.
 
 ```bash
@@ -41,6 +41,7 @@ Each user has rights, one per feature:
 | `runs` | starting model runs (`POST /model-runs`, the run pages) |
 | `benchmarks` | drafts and every change of benchmarks and leaderboard entries |
 | `pathogen-cards` | creating and changing pathogen cards, and their history |
+| `scenario-cards` | creating, changing and publishing scenario cards, and their history |
 | `blackboard` | the AI blackboard page |
 | `admin` | everything |
 

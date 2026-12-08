@@ -1,8 +1,10 @@
-"""Scenario cards (read only).
+"""Scenario cards.
 
-The list comes from the catalog, a card itself from the DOIP server. A scenario that pins a pathogen card
-is checked against that card, read at the pinned commit: the checksum must match and the records it
-names must fit. Scenario cards are written by hand into the lakeFS repository ``scenario-cards``.
+Reading: the list comes from the catalog, a card itself from the DOIP server. A scenario that pins a
+pathogen card is checked against that card, read at the pinned commit: the checksum must match and the
+records it names must fit.
+Writing (needs the right ``scenario-cards``): :mod:`app.scenario_cards.actions` applies the change to the
+card in the lakeFS repository ``scenario-cards``, validates it (the same checks) and commits it.
 """
 
 import hashlib
@@ -11,11 +13,20 @@ import logging
 from typing import Literal
 
 from episerve_specs import check_scenario_pathogen_card, validate
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
+from lakefs.exceptions import LakeFSException
+from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
-from app.schemas import ScenarioCard, ScenarioCardDocument
+from app.auth import require_right
+from app.pathogen_cards import edit
+from app.scenario_cards import actions, store
+from app.schemas import (
+    PathogenCardReason, PathogenCardStored, ScenarioCard, ScenarioCardChange, ScenarioCardCreate,
+    ScenarioCardDocument, ScenarioCardHistoryEntry,
+)
+from app.users import User
 
 router = APIRouter(prefix="/scenario-cards", tags=["scenario cards"])
 log = logging.getLogger(__name__)
@@ -110,3 +121,87 @@ def get_scenario_card(qid: str, version: str | None = _VERSION):
     return {**entry, "status": _status(document), "version": version, "card": document,
             "valid": not any(i["severity"] == "error" for i in issues), "issues": issues,
             "pathogen_card_checked": checked}
+
+
+# --- writing (needs the right ``scenario-cards``) ---
+
+_writer = require_right("scenario-cards")
+_QID = Path(pattern="^[Qq][0-9]+$", description="the card's QID")
+_DRY_RUN = Query(False, description="apply and validate, but write nothing; the answer contains the card")
+_BASE = Query(None, pattern="^[0-9a-f]{64}$",
+              description="the version the change was prepared from: refuse it if the card changed since then")
+
+
+def _run(call):
+    """Map the errors of a change to HTTP answers; nothing was written when one is raised."""
+    try:
+        return call()
+    except edit.NotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (edit.Conflict, store.Pending) as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except actions.Invalid as e:
+        raise HTTPException(status_code=422, detail={"message": str(e), "issues": e.issues})
+    except edit.EditError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except HTTPException:
+        raise
+    except (LakeFSException, Urllib3Error, OSError) as e:      # lakeFS refused or cannot be reached
+        raise HTTPException(status_code=502, detail=f"lakeFS error: {e}")
+    except Exception:
+        log.exception("scenario card request failed")
+        raise HTTPException(status_code=500, detail="Internal error; see the server log.")
+
+
+@router.post("", response_model=ScenarioCardChange, status_code=201)
+def create_scenario_card(request: ScenarioCardCreate, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Create a scenario card as a draft. The QID comes from ``scenario-card-<scenario.id>``; the card is
+    checked against the spec and against the pathogen card it pins."""
+    return _run(lambda: actions.create(user, request.display_name, request.description, request.license,
+                                       request.card, dry_run=dry_run))
+
+
+@router.patch("/{qid}", response_model=ScenarioCardChange)
+def update_scenario_card(qid: str = _QID, fields: dict = Body(..., examples=[{"description": "…"}]),
+                         base: str | None = _BASE, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Change display_name, description or license of the catalog entry."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: actions.update_header(f, fields),
+                                       base=base, dry_run=dry_run))
+
+
+@router.get("/{qid}/document", response_model=PathogenCardStored)
+def get_scenario_document(qid: str = _QID, version: str | None = Query(
+        None, pattern="^[0-9a-f]{64}$", description="lakeFS commit (default: the newest)")):
+    """The card and its metadata record as stored, by default at the newest version (which the catalog may
+    not show yet). Use it to edit a card: change the card, then PUT it with ``base`` = ``version``."""
+    return _run(lambda: actions.document(qid, version))
+
+
+@router.put("/{qid}/document", response_model=ScenarioCardChange)
+def replace_scenario_card(qid: str = _QID, card: dict = Body(..., description="the whole edited card"),
+                          base: str = Query(..., pattern="^[0-9a-f]{64}$",
+                                            description="the version the card was downloaded at"),
+                          dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Replace the card by an edited copy. scenario.id cannot change; status and version are set by the server."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: actions.replace(c, f, card), base=base,
+                                       dry_run=dry_run))
+
+
+@router.post("/{qid}/publish", response_model=ScenarioCardChange)
+def publish_scenario_card(qid: str = _QID, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Release the scenario for use. The author decides; there is no review."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: actions.publish(c), dry_run=dry_run))
+
+
+@router.post("/{qid}/withdraw", response_model=ScenarioCardChange)
+def withdraw_scenario_card(request: PathogenCardReason, qid: str = _QID, dry_run: bool = _DRY_RUN,
+                           user: User = Depends(_writer)):
+    """Set a published card back to draft; the reason goes into the history."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: actions.withdraw(c, request.reason),
+                                       dry_run=dry_run))
+
+
+@router.get("/{qid}/history", response_model=list[ScenarioCardHistoryEntry])
+def get_scenario_history(qid: str = _QID, user: User = Depends(_writer)):
+    """Who changed the card, when and in which version; newest first."""
+    return _run(lambda: actions.history(qid))
