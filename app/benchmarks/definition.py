@@ -244,6 +244,8 @@ def _validate_covariates(benchmark: Benchmark) -> None:
         if not _NAME.fullmatch(c.name or ""):
             raise DefinitionError(
                 f"The name of {where} must start with a letter and use only letters, digits and _ (at most 40).")
+        if c.name.lower() == "target":
+            raise DefinitionError(f"The name of {where} cannot be {c.name!r}: 'target' names the target data's source.")
         if c.name.lower() in names:
             raise DefinitionError(f"The covariate name {c.name!r} is used twice.")
         names.add(c.name.lower())

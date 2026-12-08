@@ -79,3 +79,13 @@ def test_filters_convert_between_the_row_the_api_and_the_definition():
     assert filters_from_row({"filters": None}) == [] and filters_from_row({}) == [] and filters_from_row({"filters": ""}) == []
     assert normalize_filters([{"column": " typ ", "value": "a"}, ("age", "1")]) == (("typ", "a"), ("age", "1"))
     assert normalize_filters(None) == () and normalize_filters([]) == ()
+
+
+
+@pytest.mark.parametrize("name", ["target", "Target"])
+def test_a_covariate_cannot_be_named_target(name):
+    """Its source would take the role 'target', which names the target data's source."""
+    from app.benchmarks.definition import Covariate
+    covariate = Covariate(name, "Q2", "day", ("temp",))
+    with pytest.raises(DefinitionError, match="'target' names the target data's source"):
+        validate(_b(covariates=(covariate,)), "Flu")

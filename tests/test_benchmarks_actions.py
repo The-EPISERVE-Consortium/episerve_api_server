@@ -255,6 +255,17 @@ def test_finalize_stores_nothing_when_the_check_finds_problems_or_lakefs_fails(w
     assert world["log"]["finalized"] == []
 
 
+def test_finalize_writes_and_stores_nothing_when_the_definition_does_not_meet_its_spec(world, monkeypatch):
+    """The frozen definition is checked against its spec before anything is committed to lakeFS."""
+    def invalid(view, manifest):
+        return json.dumps({"conformsTo": "https://api.episerve.zib.de/schemas/benchmark-definition/v1.json"}).encode()
+
+    monkeypatch.setattr(actions.descriptor, "build", invalid)
+    with pytest.raises(LoadError, match="does not meet its spec"):
+        actions.finalize(3, by=CREATOR)
+    assert world["log"]["written"] == [] and world["log"]["finalized"] == []
+
+
 def test_finalize_refuses_a_final_benchmark(world):
     world["state"]["row"] = _row(finalized_at="t", data_commit=COMMIT)
     with pytest.raises(actions.NotDraft):

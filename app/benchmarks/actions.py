@@ -5,11 +5,13 @@ head commit of ``data-processed``: the reference data is read at that commit and
 spec makes model runs read their input at the same commit.
 """
 
+import json
 from io import BytesIO
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
+from episerve_specs import validate as validate_spec
 
 from app.benchmarks import descriptor, fdo, materialize, preview, recipe, store
 from app.benchmarks.definition import (
@@ -228,6 +230,14 @@ def _covariate_data(benchmark: Benchmark, commit: str, sources: list | None = No
     return out
 
 
+def _check_definition(definition_bytes: bytes) -> None:
+    """Refuse to store a definition its spec (benchmark-definition) rejects; raises ``LoadError`` with the errors."""
+    result = validate_spec(json.loads(definition_bytes), spec="benchmark-definition")
+    if not result.valid:
+        raise LoadError("The benchmark definition does not meet its spec: "
+                        + "; ".join(f"{i.path}: {i.message}" for i in result.errors))
+
+
 def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materialize.Built",
               sources: list | None, view: dict) -> dict:
     """Store data, a portable definition, and FDO metadata in one lakeFS commit.
@@ -262,6 +272,7 @@ def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materi
                              last_date=str(built.input[benchmark.date_column].max()))
     manifest["recipe"] = recipe.describe(view, manifest)
     definition_bytes = descriptor.build(view, manifest)
+    _check_definition(definition_bytes)
     manifest["definition"] = descriptor.file_metadata(qid, definition_bytes)
     files[fdo.component_path(qid, descriptor.COMPONENT)] = definition_bytes
     files[fdo.fdo_path(qid)] = fdo.build_fdo(
