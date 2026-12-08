@@ -19,11 +19,11 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from episerve_specs import pathogen_card_qid
+from episerve_specs import pathogen_card_qid, schema_url
 
 CARD_FILE = "pathogen-card.json"
-CONFORMS_TO = "https://api.episerve.zib.de/schemas/pathogen-card/v1.json"
-FDO_CONFORMS_TO = "https://api.episerve.zib.de/schemas/fdo/v1.json"
+CONFORMS_TO = schema_url("pathogen-card", "1")
+FDO_CONFORMS_TO = schema_url("fdo", "1")
 FIRST_VERSION = "0.1.0"
 
 # What PATCH /pathogen-cards/{qid} may change: fields of the card and of the FDO's profile.

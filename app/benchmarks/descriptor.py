@@ -21,7 +21,6 @@ KIND = "episerve.benchmark-definition"
 SCHEMA_VERSION = 1
 SPEC = "benchmark-definition"
 CONFORMS_TO = schema_url(SPEC, str(SCHEMA_VERSION))
-_NO_CONFORMS_TO = "'conformsTo' is a required property"
 _COMMIT = re.compile(r"[0-9a-fA-F]{40,64}")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -90,10 +89,9 @@ def spec_errors(document: dict, *, allow_missing_conforms_to: bool = False) -> l
     Returns:
         One readable line per error; empty when the definition conforms.
     """
-    errors = validate_spec(document, spec=SPEC, version=str(SCHEMA_VERSION)).errors
-    if allow_missing_conforms_to:
-        errors = [e for e in errors if not (e.path == "" and e.message == _NO_CONFORMS_TO)]
-    return [str(e) for e in errors]
+    if allow_missing_conforms_to and isinstance(document, dict) and "conformsTo" not in document:
+        document = {**document, "conformsTo": CONFORMS_TO}
+    return [str(e) for e in validate_spec(document, spec=SPEC, version=str(SCHEMA_VERSION)).errors]
 
 
 def file_metadata(qid: str, data: bytes) -> dict:

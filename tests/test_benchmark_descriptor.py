@@ -58,3 +58,12 @@ def test_recovery_reports_every_spec_error_and_accepts_files_without_conforms_to
     with pytest.raises(DefinitionError) as error:
         descriptor.rebuild_row(json.dumps(damaged).encode(), object_commit=FILES_COMMIT)
     assert "typo" in str(error.value) and "recipe/commit" in str(error.value)
+
+
+def test_only_a_missing_conforms_to_is_accepted_for_older_files(world):
+    _, data, _ = _finalized(world)
+    old = json.loads(_without_conforms_to(data))
+    assert descriptor.spec_errors(old, allow_missing_conforms_to=True) == []
+    assert any("conformsTo" in e for e in descriptor.spec_errors(old))
+    wrong = dict(old, conformsTo="https://example.org/other.json")
+    assert descriptor.spec_errors(wrong, allow_missing_conforms_to=True)   # a wrong one is still an error

@@ -11,7 +11,6 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
-from episerve_specs import validate as validate_spec
 
 from app.benchmarks import descriptor, fdo, materialize, preview, recipe, store
 from app.benchmarks.definition import (
@@ -232,10 +231,9 @@ def _covariate_data(benchmark: Benchmark, commit: str, sources: list | None = No
 
 def _check_definition(definition_bytes: bytes) -> None:
     """Refuse to store a definition its spec (benchmark-definition) rejects; raises ``LoadError`` with the errors."""
-    result = validate_spec(json.loads(definition_bytes), spec="benchmark-definition")
-    if not result.valid:
-        raise LoadError("The benchmark definition does not meet its spec: "
-                        + "; ".join(f"{i.path}: {i.message}" for i in result.errors))
+    errors = descriptor.spec_errors(json.loads(definition_bytes))
+    if errors:
+        raise LoadError("The benchmark definition does not meet its spec: " + "; ".join(errors))
 
 
 def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materialize.Built",
