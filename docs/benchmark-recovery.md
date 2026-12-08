@@ -15,9 +15,14 @@ download URL under `GET /benchmarks/{id}` → `generated_files.definition.url`.
 MariaDB records the manifest only after the lakeFS commit succeeds. The database
 row and descriptor use the same finalization timestamp.
 
-## Descriptor schema, version 1
+## Descriptor format: the benchmark-definition spec
 
-The JSON has `kind: "episerve.benchmark-definition"` and `schema_version: 1`.
+The descriptor follows the
+[`benchmark-definition` spec, version 1](https://github.com/The-EPISERVE-Consortium/episerve_specs/blob/main/src/episerve_specs/specs/benchmark_definition/README.md)
+of `episerve_specs` (status: draft). It names it in
+`conformsTo: "https://api.episerve.zib.de/schemas/benchmark-definition/v1.json"`,
+and the API serves the schema at that URL. Check a file with
+`episerve-validate benchmark-definition.json`. The spec describes every key; in short:
 
 | Section | Information |
 |---|---|
@@ -25,15 +30,24 @@ The JSON has `kind: "episerve.benchmark-definition"` and `schema_version: 1`.
 | `generated_files` | Object QID, repository, branch, input/reference components, SHA-256 checksums, column lists, row counts, available date bounds, and source components |
 | `recipe` | Frozen source pins, filters, windows, generation rules, merge details, and reproduction code |
 | `generator` | Materializer format version and Python, pandas, and PyArrow versions |
-| `exported_at` | UTC timestamp at which the descriptor snapshot was produced |
+| `exported_at` | UTC timestamp at which this file was written: at finalization, at a later export, or at a migration |
+
+`benchmark.finalized_at` is always the original finalization time, also in a file
+written later. `test_benchmark_descriptor_migration.py` checks that what `build()`
+writes conforms to the spec without warnings.
 
 For a newly finalized object, `generated_files.commit` is absent: it means the
 **exact containing commit of the retrieved descriptor**. A document cannot include
 the hash of the commit containing itself. Never substitute the latest branch head
 when resolving this implicit version.
 
-For an older benchmark exported later, `generated_files.commit` explicitly names
-its original data version. The descriptor's containing commit can differ.
+For an older benchmark exported later, and for every migrated descriptor,
+`generated_files.commit` explicitly names its original data version. The
+descriptor's containing commit can differ.
+
+Older versions of a descriptor in lakeFS history may lack `conformsTo`. Recovery
+(`rebuild_row`) still reads them: it checks every descriptor against the spec,
+reports all errors at once, and only tolerates the missing `conformsTo`.
 
 Ownership, users, permissions, leaderboard registrations/scores, and the generated
 chart images are outside this scientific-definition descriptor. A restored row
@@ -97,3 +111,45 @@ Repeated exports reuse an existing pointer. The snapshot includes the current
 description and available frozen scientific definition; it cannot recover earlier
 edits that were never preserved. Older storage layouts must first be migrated to
 the generated-object layout.
+
+## Migrating definitions to the spec
+
+Descriptors written before the spec existed have no `conformsTo`. Migrate them
+once, using the application's configured database and lakeFS credentials (in the
+API server's pod), dry run first:
+
+```python
+from app.benchmarks import actions
+
+for report in actions.migrate_definitions():                 # dry run: writes nothing
+    print(report)
+for report in actions.migrate_definitions(dry_run=False):
+    print(report)
+```
+
+For each finalized benchmark (retired ones included) with a descriptor, the
+migration reads the descriptor at its pinned commit and checks it against the
+checksum in the database and in the FDO. It changes only three things:
+
+- it adds `conformsTo`;
+- it sets `generated_files.commit` to the commit of the data files if it is
+  missing, so that the pin does not move to the migration commit;
+- it sets `exported_at` to the time of the migration.
+
+The new descriptor must conform to the spec and pass `rebuild_row`; otherwise
+nothing is written. The descriptor and the FDO record with its new checksum are
+written in one commit (`benchmark <id>: definition conforms to
+benchmark-definition v1`), and `materialized.definition` is replaced only if it
+still names the descriptor that was read. The Parquet files, their commit, run
+input URLs and leaderboard entries are unchanged; the hourly benchmark sync
+updates the definition resource in CKAN.
+
+Each report has a `status`:
+
+| Status | Meaning |
+|---|---|
+| `would migrate` | dry run: the descriptor would be rewritten |
+| `migrated` | rewritten; `commit` names the new commit |
+| `current` | already conforms; nothing to do (a second run reports this) |
+| `no definition` | the benchmark has no descriptor (export it first) |
+| `error` | not migrated; `reason` says why |

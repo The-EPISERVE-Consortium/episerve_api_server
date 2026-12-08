@@ -327,6 +327,96 @@ def export_definition(benchmark_id: int) -> dict:
     return pointer
 
 
+_MAX_DEFINITION_BYTES = 4 * 1024 * 1024
+
+
+def migrate_definition(benchmark_id: int, *, dry_run: bool = True) -> dict:
+    """Rewrite a finalized benchmark's frozen definition so that it conforms to the benchmark-definition spec.
+
+    The definition gains ``conformsTo``, an explicit ``generated_files.commit`` (the commit of the data files)
+    and a new ``exported_at``; nothing else changes. The new definition and its FDO record are written in one
+    commit of the benchmarks repository, and the database pointer is replaced only if it is still the one read.
+    The input and reference files, their commit and every leaderboard entry stay as they are.
+
+    Args:
+        benchmark_id: Finalized benchmark (retired ones included) that has a frozen definition.
+        dry_run: Check and report without writing anything.
+
+    Returns:
+        ``{"id", "status", "qid", "old_sha256", "sha256", "commit"}``; ``status`` is ``current`` (already
+        conforms), ``would migrate`` (dry run) or ``migrated``.
+
+    Raises:
+        NotFound: The benchmark is not finalized or has no definition.
+        Conflict: The stored files or pointer do not match, or changed during the migration.
+        DefinitionError: The migrated definition would not conform to the spec.
+    """
+    import hashlib
+
+    row = _row(benchmark_id)
+    manifest = materialized_from_row(row)
+    if not row.get("finalized_at") or not manifest or not manifest.get("qid") or not manifest.get("definition"):
+        raise NotFound(f"Benchmark {benchmark_id} has no frozen definition")
+    qid, pointer, files_commit = manifest["qid"], manifest["definition"], manifest["commit"]
+    definition_commit = pointer.get("commit") or files_commit
+    data = lakefs_client.read_benchmark_component(definition_commit, qid, descriptor.COMPONENT, _MAX_DEFINITION_BYTES)
+    old_sha = hashlib.sha256(data).hexdigest()
+    if old_sha != pointer.get("sha256"):
+        raise Conflict(f"Benchmark {benchmark_id}: the stored definition does not match its checksum")
+    document = lakefs_client.read_benchmark_fdo(definition_commit, qid, _MAX_DEFINITION_BYTES)
+    recorded = document["profile"]["episerveBenchmark"]
+    if document["@id"] != qid or recorded["id"] != benchmark_id \
+            or recorded.get("files", {}).get("definition", {}).get("sha256") != old_sha:
+        raise Conflict(f"Benchmark {benchmark_id}: the FDO record does not match the stored definition")
+    report = {"id": benchmark_id, "qid": qid, "old_sha256": old_sha, "sha256": old_sha, "commit": definition_commit}
+    new = descriptor.migrate(data, files_commit=files_commit)
+    if new is None:
+        return {**report, "status": "current"}
+    errors = descriptor.spec_errors(json.loads(new))
+    if errors:
+        raise DefinitionError(f"Benchmark {benchmark_id}: the migrated definition does not conform: " + "; ".join(errors))
+    restored = descriptor.rebuild_row(new, object_commit=files_commit)       # recovery still reads the new file
+    if json.loads(restored["materialized"])["commit"] != files_commit:
+        raise DefinitionError(f"Benchmark {benchmark_id}: the migrated definition pins another data commit")
+    new_pointer = descriptor.file_metadata(qid, new)
+    if dry_run:
+        return {**report, "status": "would migrate", "sha256": new_pointer["sha256"], "commit": None}
+    recorded["files"]["definition"] = {key: value for key, value in new_pointer.items() if key != "qid"}
+    document["kernel"]["modified"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _, commit = lakefs_client.write_benchmark_objects({
+        fdo.component_path(qid, descriptor.COMPONENT): new,
+        fdo.fdo_path(qid): json.dumps(document, ensure_ascii=False, indent=2).encode(),
+    }, f"benchmark {benchmark_id}: definition conforms to benchmark-definition v1")
+    new_pointer["commit"] = commit
+    if not store.replace_definition(benchmark_id, new_pointer, expected_commit=files_commit, expected_sha256=old_sha):
+        raise Conflict(f"Benchmark {benchmark_id}: the manifest changed while its definition was migrated "
+                       f"(new definition written at {commit}; the database still points at the old one)")
+    return {**report, "status": "migrated", "sha256": new_pointer["sha256"], "commit": commit}
+
+
+def migrate_definitions(*, dry_run: bool = True) -> list[dict]:
+    """Run ``migrate_definition`` for every finalized benchmark that has a frozen definition.
+
+    A benchmark that fails is reported with ``status: error`` and its reason; the others go on.
+
+    Args:
+        dry_run: Check and report without writing anything.
+
+    Returns:
+        One report per benchmark, oldest first.
+    """
+    reports = []
+    for row in sorted(store.list_finalized(), key=lambda r: r["id"]):
+        if not (materialized_from_row(row) or {}).get("definition"):
+            reports.append({"id": row["id"], "status": "no definition"})
+            continue
+        try:
+            reports.append(migrate_definition(row["id"], dry_run=dry_run))
+        except (Conflict, DefinitionError, NotFound, ValueError) as exc:
+            reports.append({"id": row["id"], "status": "error", "reason": str(exc)})
+    return reports
+
+
 def store_target_preview(benchmark_id: int) -> dict:
     """Fill the dedicated preview column using an existing benchmark's frozen files.
 

@@ -10,6 +10,8 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 import pyarrow as pa
+from episerve_specs import schema_url
+from episerve_specs import validate as validate_spec
 
 from app.benchmarks import store
 from app.benchmarks.definition import DefinitionError, validate
@@ -17,6 +19,9 @@ from app.benchmarks.definition import DefinitionError, validate
 COMPONENT = "benchmark-definition.json"
 KIND = "episerve.benchmark-definition"
 SCHEMA_VERSION = 1
+SPEC = "benchmark-definition"
+CONFORMS_TO = schema_url(SPEC, str(SCHEMA_VERSION))
+_NO_CONFORMS_TO = "'conformsTo' is a required property"
 _COMMIT = re.compile(r"[0-9a-fA-F]{40,64}")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -51,6 +56,7 @@ def build(row: dict, manifest: dict) -> bytes:
     files = deepcopy({key: value for key, value in manifest.items() if key not in ("recipe", "definition")})
     definition = asdict(store.benchmark_from_row(row))
     document = {
+        "conformsTo": CONFORMS_TO,
         "kind": KIND,
         "schema_version": SCHEMA_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
@@ -65,7 +71,61 @@ def build(row: dict, manifest: dict) -> bytes:
         "generator": {"name": "episerve-api-server", "materializer_version": 1,
                       "python": platform.python_version(), "pandas": pd.__version__, "pyarrow": pa.__version__},
     }
+    return _serialize(document)
+
+
+def _serialize(document: dict) -> bytes:
+    """The bytes of a definition: sorted keys, indented, UTF-8."""
     return json.dumps(document, default=_json_date, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+
+
+def spec_errors(document: dict, *, allow_missing_conforms_to: bool = False) -> list[str]:
+    """The errors of a definition against the ``benchmark-definition`` spec.
+
+    Args:
+        document: Parsed definition.
+        allow_missing_conforms_to: Accept a file written before the spec (no ``conformsTo``), as
+            older versions in lakeFS history are.
+
+    Returns:
+        One readable line per error; empty when the definition conforms.
+    """
+    errors = validate_spec(document, spec=SPEC, version=str(SCHEMA_VERSION)).errors
+    if allow_missing_conforms_to:
+        errors = [e for e in errors if not (e.path == "" and e.message == _NO_CONFORMS_TO)]
+    return [str(e) for e in errors]
+
+
+def migrate(data: bytes, *, files_commit: str) -> bytes | None:
+    """Rewrite a definition written before the spec so that it conforms to it.
+
+    Only three things change: ``conformsTo`` is added, ``generated_files.commit`` is set to the
+    commit holding the data files when it is missing (so the pin does not move to the commit of the
+    rewritten file), and ``exported_at`` becomes the time of the migration.
+
+    Args:
+        data: The current definition bytes.
+        files_commit: The lakeFS commit of the generated input and reference files.
+
+    Returns:
+        The new bytes, or None when the definition already names the spec.
+
+    Raises:
+        DefinitionError: The file is not a version-1 definition or the commit is invalid.
+    """
+    document = json.loads(data)
+    if document.get("kind") != KIND or document.get("schema_version") != SCHEMA_VERSION:
+        raise DefinitionError("Unsupported benchmark descriptor kind or schema version")
+    if document.get("conformsTo") == CONFORMS_TO:
+        return None
+    if not _COMMIT.fullmatch(files_commit or ""):
+        raise DefinitionError("An exact commit of the generated files is required")
+    document["conformsTo"] = CONFORMS_TO
+    files = document.get("generated_files")
+    if isinstance(files, dict) and not files.get("commit"):
+        files["commit"] = files_commit
+    document["exported_at"] = datetime.now(timezone.utc).isoformat()
+    return _serialize(document)
 
 
 def file_metadata(qid: str, data: bytes) -> dict:
@@ -103,6 +163,9 @@ def rebuild_row(data: bytes, *, object_commit: str) -> dict:
             raise DefinitionError("Unsupported benchmark descriptor kind or schema version")
         if not _COMMIT.fullmatch(object_commit):
             raise DefinitionError("An exact descriptor commit is required")
+        errors = spec_errors(document, allow_missing_conforms_to=True)
+        if errors:
+            raise DefinitionError("The descriptor does not conform to its spec: " + "; ".join(errors))
         saved = document["benchmark"]
         keys = ("id", "name", "description", "dataset_qid", "target_column", "date_column", "filters",
                 "covariates", "history_start", "history_end", "test_start", "test_end", "input_filename",

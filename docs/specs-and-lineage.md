@@ -2,7 +2,7 @@
 
 ## Specs and validation
 
-The formats of the platform (model card, FDO, pathogen card, ...) are specs of
+The formats of the platform (model card, FDO, pathogen card, benchmark definition) are specs of
 [episerve_specs](https://github.com/The-EPISERVE-Consortium/episerve_specs). The API serves
 them:
 
