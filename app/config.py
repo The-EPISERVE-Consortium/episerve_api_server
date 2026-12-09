@@ -48,6 +48,14 @@ class Settings:
         "PREFECT_PUBLICATION_SYNC_DEPLOYMENT",
         "sync-ckan-with-lakefs-publications/sync-ckan-with-lakefs-publications",
     )
+    # started a few minutes after a pathogen card or a publication changed, once the entry is in the catalog:
+    # it rebuilds the citation index (who cites which publication); empty: not started
+    prefect_citations_sync_deployment: str = os.environ.get(
+        "PREFECT_CITATIONS_SYNC_DEPLOYMENT",
+        "sync-ckan-with-lakefs-citations/sync-ckan-with-lakefs-citations",
+    )
+    # how long after the change the citation run starts: the sync of the entry itself must be done first
+    citations_sync_delay_seconds: int = int(os.environ.get("CITATIONS_SYNC_DELAY_SECONDS") or 180)
     # Public UI base for linking to a flow run: <base>/runs/flow-run/<id>.
     # NOT derived from PREFECT_API_URL -- in-cluster that's an internal
     # service address, and this deployment serves its UI under "/v2".

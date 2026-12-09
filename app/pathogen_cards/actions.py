@@ -100,11 +100,22 @@ def _validate(card: dict, fdo: dict) -> tuple[bool, list[dict]]:
     return card_result["valid"] and fdo_result["valid"], issues
 
 
+def _start_citations() -> None:
+    """Rebuild the citation index a few minutes later (the hourly run does it anyway); never fails the change."""
+    if not settings.prefect_citations_sync_deployment:
+        return
+    try:
+        prefect_client.trigger_citations_sync()
+    except Exception as e:
+        log.warning("Could not schedule the citations sync: %s", e)
+
+
 def _start_sync() -> str:
     if not settings.prefect_api_url or not settings.prefect_pathogen_card_sync_deployment:
         return "not configured"
     try:
         prefect_client.trigger_pathogen_card_sync()
+        _start_citations()
         return "started"
     except Exception as e:      # the commit stands; the hourly sync picks it up
         log.warning("Could not start the pathogen card sync: %s", e)
