@@ -287,8 +287,8 @@ def radar_data(entries: list[Entry], limit: int | None = 5, per_model: bool = Fa
     that any shown entry lacks gets no axis.
 
     Returns:
-        ``{"axes": [metric, ...], "models": [{"name", "run_qid", "scores", "raw"}, ...]}``; ``scores`` and
-        ``raw`` follow the order of ``axes``; ``name`` is the model, plus the run QID when runs are shown.
+        ``{"axes": [metric, ...], "ranges": [(best, worst), ...], "models": [{"name", "run_qid", "scores", "raw"}, ...]}``; ``scores``,
+        ``raw`` and ``ranges`` (formatted best and worst value shown) follow the order of ``axes``; ``name`` is the model, plus the run QID when runs are shown.
         ``axes`` is empty when fewer than three metrics are comparable.
     """
     best = entries
@@ -302,15 +302,19 @@ def radar_data(entries: list[Entry], limit: int | None = 5, per_model: bool = Fa
         best = best[:limit]
     axes = [m for m in METRICS if best and all(e.metrics.get(m) is not None for e in best)]
     if len(axes) < 3:
-        return {"axes": [], "models": []}
+        return {"axes": [], "ranges": [], "models": []}
     scores = {}
     for metric in axes:
         distances = [_distance(metric, e.metrics[metric]) for e in best]
         low, high = min(distances), max(distances)
         scores[metric] = [1.0 if high == low else 1 - (d - low) / (high - low) for d in distances]
+    ranges = []
+    for metric in axes:
+        by_distance = sorted(best, key=lambda e: _distance(metric, e.metrics[metric]))
+        ranges.append((_fmt(metric, by_distance[0].metrics[metric]), _fmt(metric, by_distance[-1].metrics[metric])))
     models = [{
         "name": model_label(e.model_name) if per_model else f"{model_label(e.model_name)} · {e.run_qid}",
         "run_qid": e.run_qid,
         "scores": [round(scores[m][i], 4) for m in axes], "raw": [e.metrics[m] for m in axes],
     } for i, e in enumerate(best)]
-    return {"axes": axes, "models": models}
+    return {"axes": axes, "ranges": ranges, "models": models}

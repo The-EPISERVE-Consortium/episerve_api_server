@@ -156,5 +156,10 @@ def test_radar_single_model_and_ties_score_one_everywhere():
 def test_radar_drops_a_metric_any_shown_model_lacks_and_hides_below_three_axes():
     three = radar_data([_full("Q1", "a", 1, 2, 0.8, 10), _full("Q2", "b", 2, 3, 0.7, None)])
     assert three["axes"] == ["mae", "rmse", "coverage"]
-    assert radar_data([_entry("Q1", "a", mae=1.0), _entry("Q2", "b", mae=2.0)]) == {"axes": [], "models": []}
-    assert radar_data([]) == {"axes": [], "models": []}
+    assert radar_data([_entry("Q1", "a", mae=1.0), _entry("Q2", "b", mae=2.0)]) == {"axes": [], "ranges": [], "models": []}
+    assert radar_data([]) == {"axes": [], "ranges": [], "models": []}
+
+
+def test_radar_reports_the_best_and_worst_value_of_each_axis():
+    data = radar_data([_full("Q1", "a", 1, 2, 0.7, 10), _full("Q2", "b", 3, 6, 0.8, 30), _full("Q3", "c", 2, 4, 0.5, 20)])
+    assert data["ranges"] == [("1.00", "3.00"), ("2.00", "6.00"), ("80%", "50%"), ("10.00", "30.00")]

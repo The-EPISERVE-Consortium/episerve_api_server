@@ -67,8 +67,14 @@ def radar_options(data: dict) -> dict:
     return {
         "legend": {"data": [m["name"] for m in data["models"]], "top": 0, "type": "scroll"},
         "tooltip": {"trigger": "item", ":formatter": formatter},
-        "radar": {"indicator": [{"name": n, "max": 1} for n in names], "radius": "62%", "center": ["50%", "56%"],
-                  "splitNumber": 4, "axisName": {"color": "#1f2933", "fontSize": 13}},
+        "radar": {
+            "indicator": [{"name": f"{n}\nbest {best} · worst {worst}" if best != worst else f"{n}\n{best}", "max": 1}
+                          for n, (best, worst) in zip(names, data["ranges"], strict=True)],
+            "radius": "58%", "center": ["50%", "56%"], "splitNumber": 4,
+            "axisName": {":formatter": "(v) => { const [a, b] = v.split('\\n'); return `{t|${a}}\\n{s|${b}}`; }",
+                         "rich": {"t": {"color": "#1f2933", "fontSize": 13, "align": "center", "lineHeight": 18},
+                                  "s": {"color": "#6b7280", "fontSize": 11, "align": "center"}}},
+        },
         "series": [{"type": "radar", "data": series}],
     }
 
