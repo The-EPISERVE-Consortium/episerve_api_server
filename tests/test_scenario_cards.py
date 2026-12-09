@@ -236,6 +236,7 @@ def test_the_pdf_is_served_at_the_version_of_the_card(catalog, card, monkeypatch
 
     monkeypatch.setattr(router.doip_client, "fetch_component", fetch)
     link = client.get(f"/scenario-cards/{QID}").json()["document"]
+    assert link.pop("preview_url").endswith(f"/pdf/preview.png?version={COMMIT}")
     assert link == {"component": "scenario-description.pdf", "title": "Report",
                     "url": f"https://api.episerve.zib.de/scenario-cards/{QID}/pdf?version={COMMIT}"}
     response = client.get(f"/scenario-cards/{QID}/pdf")
@@ -243,3 +244,52 @@ def test_the_pdf_is_served_at_the_version_of_the_card(catalog, card, monkeypatch
     assert response.headers["content-type"] == "application/pdf"
     assert response.headers["content-disposition"].startswith("inline;")
     assert (QID, "scenario-description.pdf", COMMIT) in calls
+
+
+def _pdf_bytes():
+    import io
+
+    import pypdfium2
+    document = pypdfium2.PdfDocument.new()
+    document.new_page(200, 300)
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
+
+
+def _with_pdf(card, monkeypatch, content):
+    document, _, _ = card
+    document["scenario"]["document"] = {"component": "scenario-description.pdf"}
+    original = router.doip_client.fetch_component
+
+    def fetch(qid, component, version=None, timeout=30):
+        return content if component == "scenario-description.pdf" else original(qid, component, version)
+
+    monkeypatch.setattr(router.doip_client, "fetch_component", fetch)
+
+
+def test_the_first_page_of_the_pdf_is_a_png_and_is_kept_for_the_commit(catalog, card, monkeypatch):
+    _with_pdf(card, monkeypatch, _pdf_bytes())
+    router._previews.clear()
+    link = client.get(f"/scenario-cards/{QID}").json()["document"]
+    assert link["preview_url"] == f"https://api.episerve.zib.de/scenario-cards/{QID}/pdf/preview.png?version={COMMIT}"
+    response = client.get(f"/scenario-cards/{QID}/pdf/preview.png")
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert response.content.startswith(b"\x89PNG") and "max-age" in response.headers["cache-control"]
+    from PIL import Image
+    import io
+    assert Image.open(io.BytesIO(response.content)).width == router.PREVIEW_WIDTH
+    assert (QID, COMMIT) in router._previews
+    monkeypatch.setattr(router, "render_first_page", lambda *a: pytest.fail("rendered again"))
+    assert client.get(f"/scenario-cards/{QID}/pdf/preview.png").status_code == 200
+
+
+def test_a_pdf_that_cannot_be_rendered_has_no_preview(catalog, card, monkeypatch):
+    _with_pdf(card, monkeypatch, b"%PDF-1.4 broken")
+    router._previews.clear()
+    assert client.get(f"/scenario-cards/{QID}/pdf/preview.png").status_code == 422
+    assert client.get(f"/scenario-cards/{QID}/pdf").status_code == 200
+
+
+def test_a_card_without_a_pdf_has_no_preview(catalog, card):
+    assert client.get(f"/scenario-cards/{QID}/pdf/preview.png").status_code == 404

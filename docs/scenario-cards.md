@@ -32,6 +32,7 @@ every hour, and the API server starts it after each change. lakeFS does not coll
 | `GET /scenario-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
 | `GET /scenario-cards/{qid}?version=` | one card, read through DOIP, with its validation result; `document` holds the title and URL of its PDF, if it has one |
 | `GET /scenario-cards/{qid}/pdf?version=` | the PDF of the card (`404` if it has none) |
+| `GET /scenario-cards/{qid}/pdf/preview.png?version=` | the first page of the PDF as a PNG, 600 pixels wide (`422` if it cannot be rendered); the catalog shows it next to the summary |
 
 The validation of one card has the issues of the document (spec `scenario-card`) and, for a
 scenario that pins a pathogen card, those of checking it against that card read at the pinned

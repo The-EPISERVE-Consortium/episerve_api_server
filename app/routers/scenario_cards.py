@@ -10,6 +10,7 @@ card in the lakeFS repository ``scenario-cards``, validates it (the same checks)
 import hashlib
 import json
 import logging
+from collections import OrderedDict
 from typing import Literal
 
 from episerve_specs import check_scenario_pathogen_card, validate
@@ -184,13 +185,13 @@ def document_link(qid: str, document: dict, version: str) -> dict | None:
     if not named:
         return None
     url = f"{settings.public_url}/scenario-cards/{qid.upper()}/pdf" + (f"?version={version}" if version else "")
-    return {"component": named.get("component"), "title": named.get("title"), "url": url}
+    return {"component": named.get("component"), "title": named.get("title"), "url": url,
+            "preview_url": f"{settings.public_url}/scenario-cards/{qid.upper()}/pdf/preview.png"
+                           + (f"?version={version}" if version else "")}
 
 
-@router.get("/{qid}/pdf", responses={200: {"content": {"application/pdf": {}}}})
-def get_scenario_pdf(qid: str = Path(pattern="^[Qq][0-9]+$", description="the card's QID"), version: str | None = _VERSION):
-    """The PDF with a human readable description of the scenario, if the card has one. It is informal: written
-    elsewhere and not checked against the card."""
+def _read_pdf(qid: str, version: str | None) -> tuple[str, bytes, str]:
+    """The PDF of a card at a version: the QID, the bytes and the version; 404 if the card has none."""
     entry, document, version = _read(qid, version)
     if not _dict(_dict(document.get("scenario")).get("document")):
         raise HTTPException(status_code=404, detail="this scenario card has no PDF")
@@ -201,8 +202,61 @@ def get_scenario_pdf(qid: str = Path(pattern="^[Qq][0-9]+$", description="the ca
         raise HTTPException(status_code=502, detail="DOIP error")
     if content is None:
         raise HTTPException(status_code=404, detail="the PDF is not there at this version")
+    return entry["qid"].upper(), content, version
+
+
+@router.get("/{qid}/pdf", responses={200: {"content": {"application/pdf": {}}}})
+def get_scenario_pdf(qid: str = Path(pattern="^[Qq][0-9]+$", description="the card's QID"), version: str | None = _VERSION):
+    """The PDF with a human readable description of the scenario, if the card has one. It is informal: written
+    elsewhere and not checked against the card."""
+    qid, content, _ = _read_pdf(qid, version)
     return Response(content, media_type="application/pdf", headers={
-        "Content-Disposition": f'inline; filename="{entry["qid"].upper()}-scenario-description.pdf"'})
+        "Content-Disposition": f'inline; filename="{qid}-scenario-description.pdf"'})
+
+
+PREVIEW_WIDTH = 600
+_previews: "OrderedDict[tuple[str, str], bytes]" = OrderedDict()     # (qid, commit) -> PNG; a commit never changes
+_PREVIEWS_KEPT = 64
+
+
+def render_first_page(pdf: bytes, width: int = PREVIEW_WIDTH) -> bytes:
+    """The first page of a PDF as a PNG of the given width. Raises ValueError if it cannot be rendered."""
+    import io
+
+    import pypdfium2
+
+    try:
+        document = pypdfium2.PdfDocument(pdf)
+        try:
+            page = document[0]
+            image = page.render(scale=width / page.get_width()).to_pil().convert("RGB")
+        finally:
+            document.close()
+    except Exception as e:     # a damaged or unsupported PDF
+        raise ValueError(str(e)) from e
+    out = io.BytesIO()
+    image.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+@router.get("/{qid}/pdf/preview.png", responses={200: {"content": {"image/png": {}}}})
+def get_scenario_pdf_preview(qid: str = Path(pattern="^[Qq][0-9]+$", description="the card's QID"),
+                             version: str | None = _VERSION):
+    """The first page of the card's PDF as a PNG, 600 pixels wide."""
+    qid, content, version = _read_pdf(qid, version)
+    key = (qid, version)
+    png = _previews.get(key) if version else None
+    if png is None:
+        try:
+            png = render_first_page(content)
+        except ValueError as e:
+            logger.warning("Cannot render the PDF of %s: %s", qid, e)
+            raise HTTPException(status_code=422, detail="the first page of the PDF cannot be rendered")
+        if version:
+            _previews[key] = png
+            while len(_previews) > _PREVIEWS_KEPT:
+                _previews.popitem(last=False)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600" if version else "no-cache"})
 
 
 # --- writing (needs the right ``scenario-cards``) ---

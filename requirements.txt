@@ -8,6 +8,8 @@ nicegui>=3.0
 pandas
 matplotlib>=3.9
 pyarrow
+pypdfium2
+pillow
 duckdb==1.5.5
 pymysql
 pytest
