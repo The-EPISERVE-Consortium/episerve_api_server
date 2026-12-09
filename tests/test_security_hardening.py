@@ -320,3 +320,52 @@ def test_responses_carry_the_csp_directives_that_do_not_touch_scripts_or_styles(
     csp = client.get("/health").headers["content-security-policy"]
     assert "base-uri 'self'" in csp and "object-src 'none'" in csp and "form-action 'self'" in csp
     assert "script-src" not in csp and "default-src" not in csp
+
+
+# --- the lineage events are built once per object and cache time -------------------------------------------------------
+
+def _lineage_spy(monkeypatch, kind="run", boom=False):
+    from app.routers import lineage as lineage_router
+    calls = []
+
+    def upstream(object, fetch, latest=None, version=None):
+        calls.append((object, version))
+        if boom:
+            raise RuntimeError("DOIP at doip.default.svc.cluster.local is down")
+        return {"kind": kind, "events": [{"eventType": "COMPLETE"}], "unresolved": [], "truncated": []}
+
+    monkeypatch.setattr(lineage_router.lineage, "upstream", upstream)
+    return calls
+
+
+def test_the_lineage_of_an_object_is_built_once_for_json_and_ndjson(monkeypatch):
+    calls = _lineage_spy(monkeypatch)
+    first = client.get("/lineage/events?object=Q1792420591934")
+    again = client.get("/lineage/events?object=q1792420591934")        # the same object, written differently
+    lines = client.get("/lineage/events?object=Q1792420591934&format=ndjson")
+    assert first.status_code == again.status_code == lines.status_code == 200
+    assert first.json() == again.json() and lines.text.strip() == '{"eventType": "COMPLETE"}'
+    assert first.headers["cache-control"] == f"public, max-age={ckan.CACHE_SECONDS}"
+    assert len(calls) == 1
+    client.get("/lineage/events?object=Q1792420591935")                  # another object, or version: its own entry
+    client.get(f"/lineage/events?object=Q1792420591934&version={'a' * 64}")
+    assert len(calls) == 3
+
+
+def test_a_failing_or_unknown_lineage_is_not_kept(monkeypatch):
+    calls = _lineage_spy(monkeypatch, boom=True)
+    for _ in range(2):
+        response = client.get("/lineage/events?object=Q1792420591934")
+        assert response.status_code == 502 and response.json() == {"detail": "DOIP error"}
+    assert len(calls) == 2
+    calls = _lineage_spy(monkeypatch, kind=None)
+    for _ in range(2):
+        assert client.get("/lineage/events?object=Q1792420591936").status_code == 404
+    assert len(calls) == 2
+
+
+def test_the_value_cache_keeps_at_most_max_entries(monkeypatch):
+    from app import http_cache
+    for i in range(5):
+        http_cache.cached_call(("k", i), lambda i=i: i, 30, max_entries=3)
+    assert len(http_cache._values) == 3 and ("k", 0) not in http_cache._values and ("k", 4) in http_cache._values

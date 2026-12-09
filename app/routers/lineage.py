@@ -5,10 +5,13 @@ import logging
 import re
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
 
 from app import lineage
 from app.clients import doip as doip_client
+from app.clients.ckan import CACHE_SECONDS, CATALOG_CACHE_CONTROL
+from app.http_cache import cached_call
 
 logger = logging.getLogger(__name__)
 
@@ -51,15 +54,22 @@ def get_events(
         raise HTTPException(status_code=422, detail="object must be a QID, e.g. Q1792420591934")
     if version is not None and not _COMMIT.fullmatch(version):
         raise HTTPException(status_code=422, detail="version must be a full lakeFS commit ID (64 hex characters)")
-    try:
-        result = lineage.upstream(object, fetch, latest=latest, version=version)
-    except Exception as e:
-        logger.warning("DOIP error: %s", e)
-        raise HTTPException(status_code=502, detail="DOIP error")
-    if result["kind"] is None:
-        detail = f"no FDO for {object.upper()}" + (f" at version {version}" if version else "")
-        raise HTTPException(status_code=404, detail=detail)
+    def build() -> dict:
+        try:
+            result = lineage.upstream(object, fetch, latest=latest, version=version)
+        except Exception as e:
+            logger.warning("DOIP error: %s", e)
+            raise HTTPException(status_code=502, detail="DOIP error")
+        if result["kind"] is None:
+            detail = f"no FDO for {object.upper()}" + (f" at version {version}" if version else "")
+            raise HTTPException(status_code=404, detail=detail)
+        return result
+
+    # The events are rebuilt from several FDOs on the DOIP server; a burst of requests for one object builds
+    # them once. Errors and unknown objects are not kept.
+    result = cached_call(("lineage", object.upper(), version), build, CACHE_SECONDS)
+    headers = {"Cache-Control": CATALOG_CACHE_CONTROL}
     if format == "ndjson":
         body = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in result["events"])
-        return Response(body, media_type="application/x-ndjson")
-    return result
+        return Response(body, media_type="application/x-ndjson", headers=headers)
+    return JSONResponse(jsonable_encoder(result), headers=headers)

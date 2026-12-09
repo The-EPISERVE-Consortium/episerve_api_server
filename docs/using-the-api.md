@@ -69,6 +69,8 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
 - The lists of models, datasets and model runs come from a catalog read that is cached for
   30 seconds, so a new catalog entry can take that long to show up. The finished answers are kept for the same time, and carry
   `Cache-Control: public, max-age=30`.
+- `GET /lineage/events` keeps the events of an object (and version) for 30 seconds too, up to 256
+  objects, so a burst of requests builds them once. Errors and unknown objects are not kept.
 - The data routes (`/datasets`, `/models`, `/model-runs`, `/benchmarks`, `/lineage`, the card routes,
   `/schemas`, `/validate`) allow a client address 10 requests per second with a burst of 30; beyond
   that the answer is `429` with `Retry-After`. The count is per server process.
