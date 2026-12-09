@@ -9,13 +9,18 @@ Links to pathogen cards, models and datasets are planned and will only add field
 
 ## Where publications are stored
 
-A publication is two files on the branch `main` of the lakeFS repository `publications`
+A publication is one file on the branch `main` of the lakeFS repository `publications`
 (`LAKEFS_PUBLICATIONS_REPO`):
 
 ```text
-pp/qq/rr/<QID>/<QID>.fdo.json                the metadata record (spec fdo)
-pp/qq/rr/<QID>/components/publication.json   the publication
+pp/qq/rr/<QID>/<QID>.fdo.json    the metadata record (spec fdo)
 ```
+
+Since specs 0.25.0 its content (title, authors, year, venue, DOI, abstract, keywords, record version) is in the
+schema.org profile of the FDO (`@type: ScholarlyArticle`) and there is no component. What you read, export and
+upload with the API and the client is still the record of the `publication` spec (`version`, `publication`,
+`keywords`): the server maps it to the profile and back, keeps the display name, the description and the
+modified time, and validates both.
 
 The record's `profile.name` is `publication-<publication.id>` and the QID is derived from it, so an
 id never changes. With a DOI the id is the DOI in lower case with every run of other characters

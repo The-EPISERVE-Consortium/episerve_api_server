@@ -163,7 +163,7 @@ def list_publications() -> list[dict]:
     for pkg in _group_packages("type-publication"):
         extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
         qid = extras.get("qid", "")
-        record_url = next((r["url"] for r in pkg.get("resources", []) if r.get("name") == "publication.json"), "")
+        record_url = next((r["url"] for r in pkg.get("resources", []) if r.get("name") == "fdo.json"), "")
         year = extras.get("year", "")
         publications.append({
             "qid": qid,
@@ -180,7 +180,7 @@ def list_publications() -> list[dict]:
             "valid": {"true": True, "false": False}.get(extras.get("publication_valid")),
             "last_modified": extras.get("modified", ""),
             # the lakeFS commit the catalog links to
-            "version": parse_qs(urlsplit(record_url).query).get("version", [""])[0],
+            "version": extras.get("lakefs_commit", ""),
             "record_url": record_url,
             "doip_url": _doip_url(qid) if qid else "",
         })

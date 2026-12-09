@@ -1,8 +1,10 @@
 """Create and change publications: read the head, apply a change, validate, commit, start the sync.
 
 Every write either commits a valid publication or changes nothing. Valid means: the record follows the
-spec ``publication`` (including its keywords, which must be terms of the controlled vocabulary), its
-metadata record the spec ``fdo`` with ``profile.name`` = ``publication-<publication.id>``.
+spec ``publication`` (including its keywords, which must be terms of the controlled vocabulary) and the FDO,
+which holds it in its schema.org profile (spec ``fdo``, 0.25.0), has ``profile.name`` = ``publication-<publication.id>``.
+The operations work on the record view of the FDO (:func:`episerve_specs.publication_record`) and the server writes
+the result back into the profile (:func:`episerve_specs.apply_publication_record`).
 
 The server keeps these rules: the QID comes from the publication's id, which never changes (with a DOI the
 id is the DOI, so a DOI is in the catalog once); a new record has version 0.1.0; a replaced record raises the
@@ -24,7 +26,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass
 
-from episerve_specs import doi_id, publication_qid, validate
+from episerve_specs import apply_publication_record, doi_id, publication_qid, publication_record, validate
 
 from app.clients import prefect as prefect_client
 from app.clients import ckan as ckan_client
@@ -75,10 +77,12 @@ def _parse(data: bytes | None, what: str) -> dict:
 
 
 def _load(qid: str, commit: str) -> tuple[dict, dict, bytes]:
-    fdo_raw, record_raw = store.read_raw(qid, commit)
-    if fdo_raw is None or record_raw is None:
+    """The record view, the FDO and the FDO's bytes of a publication at a commit."""
+    fdo_raw = store.read_raw(qid, commit)
+    if fdo_raw is None:
         raise NotFound(f"There is no publication '{qid}'.")
-    return _parse(record_raw, "record"), _parse(fdo_raw, "metadata record"), record_raw
+    fdo = _parse(fdo_raw, "metadata record")
+    return publication_record(fdo), fdo, fdo_raw
 
 
 def _publication_id(record: dict) -> str:
@@ -90,14 +94,20 @@ def _publication_id(record: dict) -> str:
 
 # --- validation ---
 
+_CONTENT = {"headline", "author", "datePublished", "genre", "isPartOf", "identifier", "url", "abstract", "keywords",
+            "version", "publication"}
+
+
+def _is_content(path) -> bool:
+    """An FDO issue about the content of the profile: the record validation reports it with the record's own path."""
+    head = str(path or "").split("/")
+    return len(head) > 1 and head[0] == "profile" and head[1] in _CONTENT
+
+
 def _validate(record: dict, fdo: dict) -> tuple[bool, list[dict]]:
     issues = validate(record, spec="publication").to_dict()["issues"]
-    issues += [{**i, "path": f"fdo:{i.get('path', '')}"} for i in validate(fdo, spec="fdo").to_dict()["issues"]]
-    ident = _dict(record.get("publication")).get("id")
-    name = _dict(fdo.get("profile")).get("name")
-    if isinstance(ident, str) and name != f"{NAME_PREFIX}{ident}":
-        issues.append({"severity": "error", "path": "fdo:profile/name",
-                       "message": f"must be '{NAME_PREFIX}{ident}' (from publication.id)"})
+    issues += [{**i, "path": f"fdo:{i.get('path', '')}"} for i in validate(fdo, spec="fdo").to_dict()["issues"]
+               if not _is_content(i.get("path"))]
     issues.sort(key=lambda i: i.get("severity") != "error")
     return not any(i.get("severity") == "error" for i in issues), issues
 
@@ -140,6 +150,12 @@ def _title_and_description(fdo: dict, publication: dict) -> None:
     profile["description"] = citation(publication)
 
 
+def _settle(record: dict, fdo: dict) -> None:
+    """Write the record into the FDO's profile and derive the display name and description from it."""
+    apply_publication_record(fdo, record)
+    _title_and_description(fdo, _dict(record.get("publication")))
+
+
 def _content(publication, keywords) -> tuple[dict, list]:
     if not isinstance(publication, dict):
         raise EditError("publication must be a JSON object.")
@@ -170,18 +186,16 @@ def new_publication(publication: dict, keywords: list, license_id: str = "cc-zer
         "@type": "DigitalObject",
         "conformsTo": FDO_CONFORMS_TO,
         "kernel": {
-            "@id": qid, "digitalObjectType": "https://schema.org/Dataset", "primaryIdentifier": qid,
-            "kernelVersion": "v1", "immutable": False, "modified": at,
-            "fdo:hasComponent": [{"@id": f"components/{store.RECORD_FILE}", "componentId": store.RECORD_FILE,
-                                  "mediaType": "application/json", "conformsTo": CONFORMS_TO}],
+            "@id": qid, "digitalObjectType": "https://schema.org/ScholarlyArticle", "primaryIdentifier": qid,
+            "kernelVersion": "v1", "immutable": False, "modified": at, "fdo:hasComponent": [],
         },
         "profile": {
-            "@context": "https://schema.org/", "@type": "Dataset", "@id": qid, "name": name,
+            "@context": "https://schema.org/", "@type": "ScholarlyArticle", "@id": qid, "name": name,
             "additionalType": "publication", "license": license_id.strip(), "accessRights": "open",
         },
         "provenance": {"prov:generatedAtTime": at, "prov:wasAttributedTo": "EPISERVE Consortium"},
     }
-    _title_and_description(fdo, content)
+    _settle(record, fdo)
     return qid, record, fdo
 
 
@@ -196,7 +210,6 @@ def replace(record: dict, fdo: dict, new: dict) -> tuple[dict, Change]:
     content["id"] = _publication_id(record)
     document = {"conformsTo": CONFORMS_TO, "version": record.get("version", FIRST_VERSION),
                 "publication": content, "keywords": keywords}
-    _title_and_description(fdo, content)
     return document, Change("replace", minor=True)
 
 
@@ -234,13 +247,12 @@ def _start_sync() -> str:
         return "not started (the hourly sync will pick the change up)"
 
 
-def _commit(qid: str, record: dict, fdo: dict, change: Change, user, record_raw_read: bytes | None) -> str:
-    if store.read_raw(qid, store.head())[1] != record_raw_read:
+def _commit(qid: str, fdo: dict, change: Change, user, fdo_raw_read: bytes | None) -> str:
+    if store.read_raw(qid, store.head()) != fdo_raw_read:
         raise Conflict("The publication was changed by someone else meanwhile. Try again.")
     message = f"{qid}: {change.operation}" + (f": {change.note}" if change.note else "") + f" ({user.name})"
     metadata = {"episerve_user": user.name, "episerve_user_id": str(user.id), "operation": change.operation}
-    return store.write(qid, record, fdo, message, metadata,
-                       indent=store.indent_of(record_raw_read) if record_raw_read else 2)
+    return store.write(qid, fdo, message, metadata)
 
 
 def _answer(qid, record, fdo, operation, version, issues, dry_run, sync) -> dict:
@@ -257,7 +269,7 @@ def create(user, publication: dict, keywords: list, license_id: str = "cc-zero",
     qid, record, fdo = new_publication(publication, keywords, license_id)
     with _lock:
         head = store.head()
-        if any(f is not None for f in store.read_raw(qid, head)):
+        if store.read_raw(qid, head) is not None:
             raise Conflict(f"The publication {qid} ({NAME_PREFIX}{_publication_id(record)}) exists already; "
                            "change it instead.")
         check_free(qid, "publication")
@@ -266,7 +278,7 @@ def create(user, publication: dict, keywords: list, license_id: str = "cc-zero",
             raise Invalid(issues)
         if dry_run:
             return _answer(qid, record, fdo, "create", head, issues, True, "not started (dry run)")
-        version = _commit(qid, record, fdo, Change("create"), user, None)
+        version = _commit(qid, fdo, Change("create"), user, None)
     return _answer(qid, record, fdo, "create", version, issues, False, _start_sync())
 
 
@@ -287,10 +299,10 @@ def change(qid: str, user, operation, *, base: str | None = None, dry_run: bool 
         head = store.head()
         record, fdo, record_raw = _load(qid, head)
         if base and base != head:
-            then_fdo, then_record = store.read_raw(qid, base)
-            if then_record is None or then_fdo is None:
+            then_fdo = store.read_raw(qid, base)
+            if then_fdo is None:
                 raise Conflict(f"The publication is not there at version {base}.")
-            if _parse(then_record, "record") != record or _parse(then_fdo, "metadata record").get("profile") != fdo.get("profile"):
+            if _parse(then_fdo, "metadata record") != fdo:
                 raise Conflict(f"The publication changed since version {base}. Download it again.")
         record, fdo = copy.deepcopy(record), copy.deepcopy(fdo)
         result = operation(record, fdo)
@@ -298,12 +310,13 @@ def change(qid: str, user, operation, *, base: str | None = None, dry_run: bool 
             record, result = result
         record["version"] = bump(record.get("version"), minor=result.minor)
         fdo.setdefault("kernel", {})["modified"] = now()
+        _settle(record, fdo)
         valid, issues = _validate(record, fdo)
         if not valid:
             raise Invalid(issues)
         if dry_run:
             return _answer(qid, record, fdo, result.operation, head, issues, True, "not started (dry run)")
-        version = _commit(qid, record, fdo, result, user, record_raw)
+        version = _commit(qid, fdo, result, user, record_raw)
     return _answer(qid, record, fdo, result.operation, version, issues, False, _start_sync())
 
 
@@ -393,7 +406,7 @@ def delete(qid: str, user, *, force: bool = False, dry_run: bool = False) -> dic
         if dry_run:
             answer = _answer(qid, record, fdo, "delete", head, [], True, "not started (dry run)")
             return answer
-        if store.read_raw(qid, store.head())[1] != record_raw:
+        if store.read_raw(qid, store.head()) != record_raw:
             raise Conflict("The publication was changed by someone else meanwhile. Try again.")
         title = _dict(record.get("publication")).get("title", "")
         message = f"{qid}: delete ({user.name})" + (f": {title[:80]}" if title else "")

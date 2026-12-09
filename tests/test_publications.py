@@ -6,6 +6,7 @@ import json
 from importlib import resources
 
 import pytest
+from episerve_specs import validate
 from fastapi.testclient import TestClient
 
 from app.clients import ckan
@@ -31,11 +32,10 @@ COMMIT = "a" * 64
 def package(qid, keywords, year="2024", title="A study", authors="Example, Alex; Sample, Sam"):
     extras = {"qid": qid, "keywords": keywords, "year": year, "authors": authors, "doi": "10.0000/x",
               "record_version": "0.1.0", "publication_valid": "true", "access": "open",
-              "modified": "2026-12-09T00:00:00Z"}
+              "modified": "2026-12-09T00:00:00Z", "lakefs_commit": COMMIT}
     return {"name": qid.lower(), "title": title, "notes": "", "license_id": "cc-zero",
             "extras": [{"key": k, "value": v} for k, v in extras.items()],
-            "resources": [{"name": "publication.json",
-                           "url": f"https://doip.example/doip/retrieve/{qid}/publication.json?version={COMMIT}"}]}
+            "resources": [{"name": "fdo.json", "url": f"https://ckan.example/dataset/{qid.lower()}/download/fdo.json"}]}
 
 
 @pytest.fixture
@@ -81,10 +81,15 @@ def test_the_vocabulary_is_public():
 
 
 def test_one_publication_with_its_record(catalog, monkeypatch):
-    monkeypatch.setattr(router.doip_client, "fetch_component",
-                        lambda qid, component, version=None: json.dumps(EXAMPLE).encode())
+    from episerve_specs import apply_publication_record
+    fdo = apply_publication_record({"profile": {"name": "publication-10-0000-invented-1"}}, EXAMPLE)
+    seen = []
+    monkeypatch.setattr(router.store, "read_raw", lambda qid, version: seen.append((qid, version)) or json.dumps(fdo).encode())
+    monkeypatch.setattr(router.store, "head", lambda: "f" * 64)
     body = client.get("/publications/Q1").json()
     assert body["record"]["keywords"] == EXAMPLE["keywords"] and body["issues"] == []
+    assert seen == [("Q1", COMMIT)]                      # the commit the catalog links to
+    assert body["record"]["publication"]["title"] == PUBLICATION["title"]
     assert client.get("/publications/Q9").status_code == 404
 
 
@@ -101,31 +106,28 @@ class FakeLake:
         return self.order[-1]
 
     def read_raw(self, qid, commit):
-        fdo_path, record_path = store.paths(qid)
-        files = self.commits[commit]
-        return files.get(fdo_path), files.get(record_path)
+        return self.commits[commit].get(store.path(qid))
 
-    def write(self, qid, record, fdo, message, metadata, indent=2):
-        fdo_path, record_path = store.paths(qid)
-        files = {**self.commits[self.head], record_path: store.dump_card(record, indent), fdo_path: store.dump_fdo(fdo)}
+    def write(self, qid, fdo, message, metadata):
+        files = {**self.commits[self.head], store.path(qid): store.dump_fdo(fdo)}
         commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
         self.commits[commit], self.messages[commit] = files, (message, metadata)
         self.order.append(commit)
         return commit
 
     def delete(self, qid, message, metadata):
-        paths = store.paths(qid)
-        files = {k: v for k, v in self.commits[self.head].items() if k not in paths}
+        files = {k: v for k, v in self.commits[self.head].items() if k != store.path(qid)}
         commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
         self.commits[commit], self.messages[commit] = files, (message, metadata)
         self.order.append(commit)
         return commit
 
-    def record(self, qid=QID):
-        return json.loads(self.read_raw(qid, self.head)[1])
-
     def fdo(self, qid=QID):
-        return json.loads(self.read_raw(qid, self.head)[0])
+        return json.loads(self.read_raw(qid, self.head))
+
+    def record(self, qid=QID):
+        from episerve_specs import publication_record
+        return publication_record(self.fdo(qid))
 
 
 @pytest.fixture
@@ -151,6 +153,17 @@ def create(publication=PUBLICATION, keywords=("influenza",), user=EDITOR, expect
     response = client.post("/publications", json=body, headers=bearer(user))
     assert response.status_code == expect, response.text
     return response.json()
+
+
+def test_a_publication_is_one_file_with_its_content_in_the_profile(lake):
+    create(PUBLICATION, ["influenza"])
+    fdo = lake.fdo()
+    assert list(lake.commits[lake.head]) == [store.path(QID)]            # no component
+    assert fdo["kernel"]["fdo:hasComponent"] == [] and fdo["profile"]["@type"] == "ScholarlyArticle"
+    assert fdo["profile"]["headline"] == PUBLICATION["title"] and fdo["profile"]["keywords"] == ["influenza"]
+    assert fdo["profile"]["identifier"]["value"] == PUBLICATION["doi"] and fdo["profile"]["version"] == "0.1.0"
+    assert fdo["profile"]["display_name"] == PUBLICATION["title"]
+    assert validate(fdo, spec="fdo").valid
 
 
 def test_writes_need_the_right(lake):
@@ -333,10 +346,10 @@ def test_delete_removes_both_files_and_starts_the_sync(lake):
     assert response.status_code == 200, response.text
     answer = response.json()
     assert answer["operation"] == "delete" and answer["sync"] == "started" and not answer["dry_run"]
-    assert lake.read_raw(QID, lake.head) == (None, None) and lake.syncs == [1]
+    assert lake.read_raw(QID, lake.head) is None and lake.syncs == [1]
     message, meta = lake.messages[lake.head]
     assert message.startswith(f"{QID}: delete ({EDITOR.name})") and meta["operation"] == "delete"
-    assert lake.read_raw(QID, lake.order[-2])[1] is not None             # the old version stays in the history
+    assert lake.read_raw(QID, lake.order[-2]) is not None             # the old version stays in the history
     assert client.delete(f"/publications/{QID}", headers=bearer(EDITOR)).status_code == 404
 
 
@@ -344,7 +357,7 @@ def test_delete_needs_the_right(lake):
     create()
     assert client.delete(f"/publications/{QID}").status_code == 401
     assert client.delete(f"/publications/{QID}", headers=bearer(READER)).status_code == 403
-    assert lake.read_raw(QID, lake.head)[1] is not None
+    assert lake.read_raw(QID, lake.head) is not None
 
 
 def test_delete_dry_run_writes_nothing(lake):
@@ -359,10 +372,10 @@ def test_delete_is_refused_while_entries_cite_the_publication(lake, monkeypatch)
     monkeypatch.setattr(ckan, "citing_entries", lambda qid: [{"qid": "Q9", "title": "Pathogen card: Influenza A"}])
     refused = client.delete(f"/publications/{QID}", headers=bearer(EDITOR))
     assert refused.status_code == 409 and "Q9 (Pathogen card: Influenza A)" in refused.json()["detail"]
-    assert "force" in refused.json()["detail"] and lake.read_raw(QID, lake.head)[1] is not None
+    assert "force" in refused.json()["detail"] and lake.read_raw(QID, lake.head) is not None
     assert client.delete(f"/publications/{QID}?dry_run=true", headers=bearer(EDITOR)).status_code == 409
     forced = client.delete(f"/publications/{QID}?force=true", headers=bearer(EDITOR))
-    assert forced.status_code == 200 and lake.read_raw(QID, lake.head) == (None, None)
+    assert forced.status_code == 200 and lake.read_raw(QID, lake.head) is None
 
 
 def test_delete_does_not_go_ahead_when_the_catalog_cannot_be_asked(lake, monkeypatch):
@@ -373,7 +386,7 @@ def test_delete_does_not_go_ahead_when_the_catalog_cannot_be_asked(lake, monkeyp
     monkeypatch.setattr(ckan, "citing_entries", down)
     refused = client.delete(f"/publications/{QID}", headers=bearer(EDITOR))
     assert refused.status_code == 422 and "force" in refused.json()["detail"]
-    assert lake.read_raw(QID, lake.head)[1] is not None
+    assert lake.read_raw(QID, lake.head) is not None
     assert client.delete(f"/publications/{QID}?force=true", headers=bearer(EDITOR)).status_code == 200
 
 

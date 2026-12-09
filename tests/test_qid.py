@@ -49,7 +49,7 @@ def test_a_create_is_refused_with_409_when_the_qid_is_taken(monkeypatch, kind, c
     if kind == "publication":
         from app.publications import store
         monkeypatch.setattr(store, "head", lambda: "0" * 64)
-        monkeypatch.setattr(store, "read_raw", lambda q, c: (None, None))
+        monkeypatch.setattr(store, "read_raw", lambda q, c: None)
         from tests.test_publications import PUBLICATION
         body = {"publication": PUBLICATION}
     else:

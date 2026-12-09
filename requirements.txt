@@ -13,4 +13,4 @@ pillow
 duckdb==1.5.5
 pymysql
 pytest
-episerve-specs @ https://github.com/The-EPISERVE-Consortium/episerve_specs/archive/refs/tags/v0.24.0.tar.gz
+episerve-specs @ https://github.com/The-EPISERVE-Consortium/episerve_specs/archive/refs/tags/v0.25.0.tar.gz

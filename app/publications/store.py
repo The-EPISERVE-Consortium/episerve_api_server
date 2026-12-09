@@ -1,12 +1,12 @@
 """Publications in the lakeFS repository ``publications``: read, commit and history.
 
-A publication is two files on the branch ``main`` (there are no other branches)::
+A publication is one file on the branch ``main`` (there are no other branches)::
 
     pp/qq/rr/<QID>/<QID>.fdo.json
-    pp/qq/rr/<QID>/components/publication.json
 
-The same layout and commit rules as the pathogen cards (:mod:`app.pathogen_cards.store`), whose
-helpers are reused; commits made here carry ``episerve_user``, ``episerve_user_id`` and ``operation``.
+Its content is in the schema.org profile of the FDO (spec 0.25.0). The same layout and commit rules as the
+pathogen cards (:mod:`app.pathogen_cards.store`), whose helpers are reused; commits made here carry
+``episerve_user``, ``episerve_user_id`` and ``operation``.
 """
 
 from __future__ import annotations
@@ -16,16 +16,13 @@ import lakefs
 from app.clients import lakefs as lakefs_client
 from app.config import settings
 from app.pathogen_cards.store import (  # noqa: F401 (re-exported)
-    Pending, _read, checked_card_bytes, dump_card, dump_fdo, indent_of,
+    Pending, _read, dump_card, dump_fdo, indent_of,
 )
 
-RECORD_FILE = "publication.json"
 
-
-def paths(qid: str) -> tuple[str, str]:
-    """The lakeFS paths of the publication's FDO and of the record itself."""
-    folder = lakefs_client._shard_qid(qid)
-    return f"{folder}/{qid.upper()}.fdo.json", f"{folder}/components/{RECORD_FILE}"
+def path(qid: str) -> str:
+    """The lakeFS path of the publication's FDO."""
+    return f"{lakefs_client._shard_qid(qid)}/{qid.upper()}.fdo.json"
 
 
 def _repo():
@@ -37,68 +34,62 @@ def head() -> str:
     return _repo().branch(settings.lakefs_branch).head.id
 
 
-def read_raw(qid: str, commit: str) -> tuple[bytes | None, bytes | None]:
-    """The FDO and the record as stored at a commit; ``None`` for a file that is not there."""
-    ref = _repo().ref(commit)
-    fdo_path, record_path = paths(qid)
-    return _read(ref, fdo_path), _read(ref, record_path)
+def read_raw(qid: str, commit: str) -> bytes | None:
+    """The FDO as stored at a commit; ``None`` when it is not there."""
+    return _read(_repo().ref(commit), path(qid))
 
 
-def write(qid: str, record: dict, fdo: dict, message: str, metadata: dict[str, str], indent: int = 2) -> str:
-    """Store both files and commit them in one commit; returns the new commit id.
+def _clean_branch(branch) -> None:
+    pending = [c.path for c in branch.uncommitted(max_amount=5)]
+    if pending:
+        raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
+                      "first, or they would be committed with this change.")
+
+
+def write(qid: str, fdo: dict, message: str, metadata: dict[str, str]) -> str:
+    """Store the FDO and commit it; returns the new commit id.
 
     The branch must be clean before the upload (else :class:`Pending`); a failed upload or commit
     is undone, so that no later commit picks it up.
     """
-    fdo_path, record_path = paths(qid)
-    data = checked_card_bytes(record, indent)
+    fdo_path = path(qid)
     branch = _repo().branch(settings.lakefs_branch)
-    pending = [c.path for c in branch.uncommitted(max_amount=5)]
-    if pending:
-        raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
-                      "first, or they would be committed with this change.")
+    _clean_branch(branch)
     try:
-        branch.object(record_path).upload(data=data, mode="wb", pre_sign=False)
         branch.object(fdo_path).upload(data=dump_fdo(fdo), mode="wb", pre_sign=False)
         return branch.commit(message=message, metadata=metadata).id
     except Exception:
-        for path in (record_path, fdo_path):
-            try:
-                branch.reset_changes(path_type="object", path=path)
-            except Exception:   # noqa: BLE001 -- keep the first error
-                pass
+        try:
+            branch.reset_changes(path_type="object", path=fdo_path)
+        except Exception:   # noqa: BLE001 -- keep the first error
+            pass
         raise
 
 
 def delete(qid: str, message: str, metadata: dict[str, str]) -> str:
-    """Remove both files and commit that in one commit (the old versions stay in the history); returns the commit id.
+    """Remove the FDO and commit that (the old versions stay in the history); returns the commit id.
 
     The branch must be clean first (else :class:`Pending`); a failed removal or commit is undone.
     """
-    fdo_path, record_path = paths(qid)
+    fdo_path = path(qid)
     branch = _repo().branch(settings.lakefs_branch)
-    pending = [c.path for c in branch.uncommitted(max_amount=5)]
-    if pending:
-        raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
-                      "first, or they would be committed with this change.")
+    _clean_branch(branch)
     try:
-        branch.object(record_path).delete()
         branch.object(fdo_path).delete()
         return branch.commit(message=message, metadata=metadata).id
     except Exception:
-        for path in (record_path, fdo_path):
-            try:
-                branch.reset_changes(path_type="object", path=path)
-            except Exception:   # noqa: BLE001 -- keep the first error
-                pass
+        try:
+            branch.reset_changes(path_type="object", path=fdo_path)
+        except Exception:   # noqa: BLE001 -- keep the first error
+            pass
         raise
 
 
 def history(qid: str, limit: int = 200) -> list[dict]:
-    """The commits that changed the publication or its FDO, newest first."""
+    """The commits that changed the publication, newest first."""
     ref = _repo().ref(settings.lakefs_branch)
     out = []
-    for commit in ref.log(max_amount=limit, objects=list(paths(qid))):
+    for commit in ref.log(max_amount=limit, objects=[path(qid)]):
         meta = commit.metadata or {}
         out.append({"version": commit.id, "at": commit.creation_date, "message": commit.message,
                     "user": meta.get("episerve_user") or commit.committer, "operation": meta.get("operation", "")})

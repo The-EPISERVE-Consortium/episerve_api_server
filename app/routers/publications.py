@@ -1,6 +1,7 @@
 """Publications: bibliographic metadata with keywords from a controlled vocabulary.
 
-Reading: the list comes from the catalog, a record itself from the DOIP server.
+Reading: the list comes from the catalog, a record itself from lakeFS (it is held by the profile of the
+publication's FDO, spec 0.25.0).
 Writing (needs the right ``publications``): :mod:`app.publications.actions` applies the change to the
 record in the lakeFS repository ``publications``, validates it and commits it. A publication is added
 from a hand-made file or from a DOI (the metadata comes from Crossref).
@@ -9,14 +10,13 @@ from a hand-made file or from a DOI (the metadata comes from Crossref).
 import json
 import logging
 
-from episerve_specs import keyword_vocabulary, validate
+from episerve_specs import keyword_vocabulary, publication_record, validate
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.auth import optional_user, require_right
 from app.clients import ckan as ckan_client
-from app.clients import doip as doip_client
 from app.pathogen_cards import edit
 from app.publications import actions, doi, store
 from app.schemas import (
@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/publications", tags=["publications"])
 log = logging.getLogger(__name__)
 
-RECORD_FILE = "publication.json"
 _VERSION = Query(None, pattern="^[0-9a-f]{64}$",
                  description="lakeFS commit to read the publication at (default: the one the catalog links to)")
 
@@ -69,20 +68,21 @@ def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
         raise HTTPException(status_code=404, detail=f"unknown publication '{qid}'")
     if entry["access"] == "restricted":
         raise HTTPException(status_code=403, detail="access to this publication is restricted")
-    version = version or entry["version"] or None
     try:
-        content = doip_client.fetch_component(entry["qid"], RECORD_FILE, version=version)
+        version = version or entry["version"] or store.head()
+        content = store.read_raw(entry["qid"].upper(), version)
     except Exception as e:
-        logger.warning("DOIP error: %s", e)
-        raise HTTPException(status_code=502, detail="DOIP error")
+        logger.warning("lakeFS error: %s", e)
+        raise HTTPException(status_code=502, detail="lakeFS error")
     if content is None:
         raise HTTPException(status_code=404, detail="the publication is not there at this version")
     try:
-        record = json.loads(content)
+        fdo = json.loads(content)
     except (UnicodeDecodeError, json.JSONDecodeError):
-        record = None
-    if not isinstance(record, dict):
-        raise HTTPException(status_code=502, detail="the record is not a JSON object")
+        fdo = None
+    if not isinstance(fdo, dict):
+        raise HTTPException(status_code=502, detail="the FDO is not a JSON object")
+    record = publication_record(fdo)
     return entry, record, version or ""
 
 
