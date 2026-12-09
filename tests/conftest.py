@@ -30,6 +30,13 @@ def _no_lakefs_for_benchmark_qids(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_pubmed(monkeypatch):
+    """No test asks PubMed (tests/test_pubmed_abstract.py tests the lookup with a fake)."""
+    from app.publications import doi
+    monkeypatch.setattr(doi, "pubmed_abstract", lambda doi_, get=None: None)
+
+
+@pytest.fixture(autouse=True)
 def _known_users(monkeypatch):
     """Without a database: user 1 is an admin (the tests' AUTH headers belong to it)."""
     install_users(monkeypatch, ADMIN)

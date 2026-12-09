@@ -1,17 +1,29 @@
-"""Look up a DOI at Crossref and turn the answer into the ``publication`` block of the spec."""
+"""Look up a DOI at Crossref and turn the answer into the ``publication`` block of the spec.
+
+Many publishers do not deposit abstracts at Crossref. When Crossref has none, PubMed is asked for it (NCBI
+E-utilities, found by DOI); the abstract is taken only from an article whose own DOI is the one asked for. This
+step is best effort: if PubMed does not answer or has no abstract, the import goes on without one.
+"""
 
 from __future__ import annotations
 
 import html
+import logging
 import re
+import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import httpx
 
 from app.pathogen_cards.edit import EditError
 
+log = logging.getLogger(__name__)
+
 CROSSREF = "https://api.crossref.org/works/"
+EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 TIMEOUT = 15
+MAX_XML = 2_000_000        # bytes of a PubMed answer we are willing to parse
+USER_AGENT = "episerve-api-server (https://api.episerve.zib.de)"
 # The Crossref work types we know; everything else is "other".
 TYPES = {
     "journal-article": "article", "proceedings-article": "article", "posted-content": "preprint",
@@ -85,8 +97,53 @@ def publication_from_work(work: dict, doi: str) -> dict:
     return publication
 
 
+def _pubmed_abstract_of(xml: bytes, doi: str) -> str | None:
+    """The abstract of the PubMed article in ``xml`` whose DOI is ``doi``; its labelled sections ("BACKGROUND: ...") are joined."""
+    if len(xml) > MAX_XML:
+        return None
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return None
+    for article in root.iter("PubmedArticle"):
+        dois = {(i.text or "").strip().lower() for i in article.iter("ArticleId") if i.get("IdType") == "doi"}
+        dois |= {(e.text or "").strip().lower() for e in article.iter("ELocationID") if e.get("EIdType") == "doi"}
+        if doi.lower() not in dois:
+            continue
+        parts = []
+        for section in article.iter("AbstractText"):
+            text = " ".join("".join(section.itertext()).split())
+            if text:
+                label = (section.get("Label") or "").strip()
+                parts.append(f"{label}: {text}" if label else text)
+        return " ".join(parts) or None
+    return None
+
+
+def pubmed_abstract(doi: str, get=None) -> str | None:
+    """The abstract PubMed holds for a DOI, or None (not in PubMed, no abstract, or PubMed did not answer)."""
+    get = get or httpx.get
+    headers = {"User-Agent": USER_AGENT}
+    try:
+        found = get(EUTILS + "esearch.fcgi", timeout=TIMEOUT, headers=headers, params={
+            "db": "pubmed", "term": f'"{doi}"[AID]', "retmode": "json", "tool": "episerve-api-server"})
+        if found.status_code != 200:
+            return None
+        ids = found.json()["esearchresult"]["idlist"]
+        if len(ids) != 1:
+            return None            # none, or an ambiguous DOI: do not guess
+        article = get(EUTILS + "efetch.fcgi", timeout=TIMEOUT, headers=headers, params={
+            "db": "pubmed", "id": ids[0], "retmode": "xml", "tool": "episerve-api-server"})
+        if article.status_code != 200:
+            return None
+        return _pubmed_abstract_of(article.content, doi)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning("PubMed lookup for %s failed: %s", doi, e)
+        return None
+
+
 def lookup(doi: str, get=None) -> dict:
-    """The ``publication`` block for a DOI from Crossref.
+    """The ``publication`` block for a DOI from Crossref, with the abstract from PubMed when Crossref has none.
 
     Raises:
         EditError: not a DOI, unknown to Crossref, or without the required fields.
@@ -107,4 +164,9 @@ def lookup(doi: str, get=None) -> dict:
         work = response.json()["message"]
     except (ValueError, KeyError, TypeError) as e:
         raise LookupFailed("Crossref sent an answer that is not understood") from e
-    return publication_from_work(work, bare)
+    publication = publication_from_work(work, bare)
+    if "abstract" not in publication:
+        abstract = pubmed_abstract(bare, get=get)
+        if abstract:
+            publication["abstract"] = abstract
+    return publication
