@@ -65,7 +65,7 @@ keywords, a minor step for a replaced record. The catalog title and description 
 authors, year and venue.
 
 ```bash
-episerve publication import-doi 10.1016/S0140-6736(20)30183-5 --keyword sars-cov-2 --keyword epidemiological-parameters
+episerve publication import-doi "10.1016/S0140-6736(20)30183-5" --keyword sars-cov-2 --keyword epidemiological-parameters
 episerve publication add paper.json
 episerve publication list --keyword forecasting
 ```
