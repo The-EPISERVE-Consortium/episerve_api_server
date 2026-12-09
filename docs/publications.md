@@ -52,6 +52,7 @@ or changes nothing, and accepts `dry_run=true`: the answer then shows the record
 | `PUT /publications/{qid}/keywords` | replaces the keywords (`{"keywords": [...]}`; an empty list removes them) |
 | `GET /publications/{qid}/document` | the record and its metadata record as stored, at the newest version |
 | `PUT /publications/{qid}/document?base=` | replaces the record by an edited copy; `base` is the version it was downloaded at, and a change since then is refused with `409` |
+| `DELETE /publications/{qid}?force=` | removes the publication: both files are deleted in one lakeFS commit (earlier versions stay in the history) and the sync then removes the catalog entry. Refused with `409` while catalog entries cite it (named in the answer), unless `force=true`; `422` when the catalog cannot be asked who cites it, so a delete never goes ahead blind |
 | `GET /publications/{qid}/history` | who changed the publication, when and in which version |
 
 The version of a record is set by the server: `0.1.0` for a new one, a patch step for a change of
