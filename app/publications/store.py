@@ -70,6 +70,30 @@ def write(qid: str, record: dict, fdo: dict, message: str, metadata: dict[str, s
         raise
 
 
+def delete(qid: str, message: str, metadata: dict[str, str]) -> str:
+    """Remove both files and commit that in one commit (the old versions stay in the history); returns the commit id.
+
+    The branch must be clean first (else :class:`Pending`); a failed removal or commit is undone.
+    """
+    fdo_path, record_path = paths(qid)
+    branch = _repo().branch(settings.lakefs_branch)
+    pending = [c.path for c in branch.uncommitted(max_amount=5)]
+    if pending:
+        raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
+                      "first, or they would be committed with this change.")
+    try:
+        branch.object(record_path).delete()
+        branch.object(fdo_path).delete()
+        return branch.commit(message=message, metadata=metadata).id
+    except Exception:
+        for path in (record_path, fdo_path):
+            try:
+                branch.reset_changes(path_type="object", path=path)
+            except Exception:   # noqa: BLE001 -- keep the first error
+                pass
+        raise
+
+
 def history(qid: str, limit: int = 200) -> list[dict]:
     """The commits that changed the publication or its FDO, newest first."""
     ref = _repo().ref(settings.lakefs_branch)

@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from episerve_specs import doi_id, publication_qid, validate
 
 from app.clients import prefect as prefect_client
+from app.clients import ckan as ckan_client
 from app.config import settings
 from app.pathogen_cards.edit import Conflict, EditError, NotFound, bump, now
 from app.publications import doi as doi_lookup
@@ -362,3 +363,38 @@ def with_source(records, source: dict):
     def one(record):
         return {**record, "source": dict(source)} if isinstance(record, dict) else record
     return [one(r) for r in records] if isinstance(records, list) else one(records)
+
+
+def delete(qid: str, user, *, force: bool = False, dry_run: bool = False) -> dict:
+    """Remove a publication from lakeFS (its history stays); the sync then removes its catalog entry.
+
+    Refused (Conflict) while catalog entries cite it, unless ``force``: a card that cites the paper by its
+    DOI would show it as "not in the catalog yet". Raises NotFound, Conflict, EditError.
+    """
+    qid = qid.upper()
+    with _lock:
+        head = store.head()
+        record, fdo, record_raw = _load(qid, head)
+        citing = []
+        if not force:
+            try:
+                citing = ckan_client.citing_entries(qid)
+            except Exception as e:     # noqa: BLE001 -- the catalog is only asked, a failure must not allow a delete
+                log.warning("Could not ask the catalog who cites %s: %s", qid, e)
+                raise EditError("Cannot check which entries cite the publication (the catalog did not answer). "
+                                "Try again, or give force to delete it anyway.") from None
+            if citing:
+                names = ", ".join(f"{c['qid']} ({c['title']})" if c["title"] else c["qid"] for c in citing[:5])
+                more = f" and {len(citing) - 5} more" if len(citing) > 5 else ""
+                raise Conflict(f"{len(citing)} catalog entries cite this publication: {names}{more}. "
+                               "Remove those citations first, or give force to delete it anyway.")
+        if dry_run:
+            answer = _answer(qid, record, fdo, "delete", head, [], True, "not started (dry run)")
+            return answer
+        if store.read_raw(qid, store.head())[1] != record_raw:
+            raise Conflict("The publication was changed by someone else meanwhile. Try again.")
+        title = _dict(record.get("publication")).get("title", "")
+        message = f"{qid}: delete ({user.name})" + (f": {title[:80]}" if title else "")
+        metadata = {"episerve_user": user.name, "episerve_user_id": str(user.id), "operation": "delete"}
+        version = store.delete(qid, message, metadata)
+    return _answer(qid, record, fdo, "delete", version, [], False, _start_sync())

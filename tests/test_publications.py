@@ -113,6 +113,14 @@ class FakeLake:
         self.order.append(commit)
         return commit
 
+    def delete(self, qid, message, metadata):
+        paths = store.paths(qid)
+        files = {k: v for k, v in self.commits[self.head].items() if k not in paths}
+        commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
+        self.commits[commit], self.messages[commit] = files, (message, metadata)
+        self.order.append(commit)
+        return commit
+
     def record(self, qid=QID):
         return json.loads(self.read_raw(qid, self.head)[1])
 
@@ -126,6 +134,8 @@ def lake(monkeypatch):
     monkeypatch.setattr(store, "head", lambda: fake.head)
     monkeypatch.setattr(store, "read_raw", fake.read_raw)
     monkeypatch.setattr(store, "write", fake.write)
+    monkeypatch.setattr(store, "delete", fake.delete)
+    monkeypatch.setattr(ckan, "citing_entries", lambda qid: [])
     monkeypatch.setattr(store, "history", lambda qid, limit=200: [
         {"version": c, "at": 0, "message": fake.messages[c][0], "user": fake.messages[c][1]["episerve_user"],
          "operation": fake.messages[c][1]["operation"]} for c in reversed(fake.order[1:])])
@@ -312,3 +322,68 @@ def test_a_text_that_is_no_doi_is_refused_without_a_lookup(lake, monkeypatch):
     asked = crossref(monkeypatch, Answer(body={"message": WORK}))
     response = client.post("/publications/import-doi", json={"doi": "not a doi"}, headers=bearer(EDITOR))
     assert response.status_code == 422 and asked == []
+
+
+# ── deleting ──────────────────────────────────────────────────────────────────
+
+def test_delete_removes_both_files_and_starts_the_sync(lake):
+    create()
+    lake.syncs.clear()
+    response = client.delete(f"/publications/{QID}", headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["operation"] == "delete" and answer["sync"] == "started" and not answer["dry_run"]
+    assert lake.read_raw(QID, lake.head) == (None, None) and lake.syncs == [1]
+    message, meta = lake.messages[lake.head]
+    assert message.startswith(f"{QID}: delete ({EDITOR.name})") and meta["operation"] == "delete"
+    assert lake.read_raw(QID, lake.order[-2])[1] is not None             # the old version stays in the history
+    assert client.delete(f"/publications/{QID}", headers=bearer(EDITOR)).status_code == 404
+
+
+def test_delete_needs_the_right(lake):
+    create()
+    assert client.delete(f"/publications/{QID}").status_code == 401
+    assert client.delete(f"/publications/{QID}", headers=bearer(READER)).status_code == 403
+    assert lake.read_raw(QID, lake.head)[1] is not None
+
+
+def test_delete_dry_run_writes_nothing(lake):
+    create()
+    head = lake.head
+    response = client.delete(f"/publications/{QID}?dry_run=true", headers=bearer(EDITOR))
+    assert response.status_code == 200 and response.json()["dry_run"] and lake.head == head
+
+
+def test_delete_is_refused_while_entries_cite_the_publication(lake, monkeypatch):
+    create()
+    monkeypatch.setattr(ckan, "citing_entries", lambda qid: [{"qid": "Q9", "title": "Pathogen card: Influenza A"}])
+    refused = client.delete(f"/publications/{QID}", headers=bearer(EDITOR))
+    assert refused.status_code == 409 and "Q9 (Pathogen card: Influenza A)" in refused.json()["detail"]
+    assert "force" in refused.json()["detail"] and lake.read_raw(QID, lake.head)[1] is not None
+    assert client.delete(f"/publications/{QID}?dry_run=true", headers=bearer(EDITOR)).status_code == 409
+    forced = client.delete(f"/publications/{QID}?force=true", headers=bearer(EDITOR))
+    assert forced.status_code == 200 and lake.read_raw(QID, lake.head) == (None, None)
+
+
+def test_delete_does_not_go_ahead_when_the_catalog_cannot_be_asked(lake, monkeypatch):
+    create()
+
+    def down(qid):
+        raise OSError("CKAN is down")
+    monkeypatch.setattr(ckan, "citing_entries", down)
+    refused = client.delete(f"/publications/{QID}", headers=bearer(EDITOR))
+    assert refused.status_code == 422 and "force" in refused.json()["detail"]
+    assert lake.read_raw(QID, lake.head)[1] is not None
+    assert client.delete(f"/publications/{QID}?force=true", headers=bearer(EDITOR)).status_code == 200
+
+
+def test_the_citing_entries_come_from_the_cited_by_extra(monkeypatch):
+    def entry(qid, title, **extras):
+        return {"title": title, "extras": [{"key": "qid", "value": qid}] + [{"key": k, "value": v} for k, v in extras.items()]}
+    answers = iter([[entry(QID, "Paper", cited_by="Q1, Q2")], [entry("Q1", "A card"), entry("Q2", "A dataset")]])
+    asked = []
+    monkeypatch.setattr(ckan, "_get", lambda action, params: asked.append(params["q"]) or {"results": next(answers)})
+    assert ckan.citing_entries(QID.lower()) == [{"qid": "Q1", "title": "A card"}, {"qid": "Q2", "title": "A dataset"}]
+    assert asked == [f"extras_qid:{QID}", "extras_qid:(Q1 OR Q2)"]
+    monkeypatch.setattr(ckan, "_get", lambda action, params: {"results": [entry(QID, "Paper")]})
+    assert ckan.citing_entries(QID) == []

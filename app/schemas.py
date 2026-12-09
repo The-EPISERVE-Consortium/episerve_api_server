@@ -376,7 +376,7 @@ class PublicationChange(BaseModel):
     dry_run: bool = False
     sync: str = ""                       # whether the catalog sync was started
     record: dict[str, Any] | None = None  # with dry_run: the record as it would be stored
-    fdo: dict[str, Any] | None = None
+    fdo: dict[str, Any] | None = None     # (for a delete: as it is stored now)
 
 
 class PublicationHistoryEntry(BaseModel):

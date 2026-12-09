@@ -325,3 +325,21 @@ def get_datastore_records(resource_id: str, page_size: int = 1000) -> list[dict]
         if len(batch) < page_size:
             return rows
         offset += page_size
+
+
+def citing_entries(qid: str) -> list[dict]:
+    """The catalog entries that cite a publication, from its ``cited_by`` extra: ``[{"qid", "title"}]``.
+
+    Raises whatever the catalog raises when it cannot be read.
+    """
+    found = _get("package_search", {"q": f"extras_qid:{qid.upper()}", "rows": 1})["results"]
+    extras = {e.get("key"): e.get("value") for e in (found[0].get("extras") or [])} if found else {}
+    qids = [q.strip().upper() for q in (extras.get("cited_by") or "").split(",") if q.strip()]
+    if not qids:
+        return []
+    entries = _get("package_search", {"q": "extras_qid:(" + " OR ".join(qids) + ")", "rows": 100})["results"]
+    titles = {}
+    for entry in entries:
+        values = {e.get("key"): e.get("value") for e in (entry.get("extras") or [])}
+        titles[(values.get("qid") or "").upper()] = entry.get("title") or ""
+    return [{"qid": q, "title": titles.get(q, "")} for q in qids]

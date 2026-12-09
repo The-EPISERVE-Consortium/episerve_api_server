@@ -199,6 +199,14 @@ def set_publication_keywords(request: PublicationKeywords, qid: str = _QID, base
                                        base=base, dry_run=dry_run))
 
 
+@router.delete("/{qid}", response_model=PublicationChange)
+def delete_publication(qid: str = _QID, force: bool = Query(False, description="delete it although catalog entries cite it"),
+                       dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Remove a publication. Its files are deleted in one lakeFS commit (earlier versions stay in the history) and
+    the sync removes its catalog entry. Refused with 409 while catalog entries cite it, unless ``force``."""
+    return _run(lambda: actions.delete(qid, user, force=force, dry_run=dry_run))
+
+
 @router.get("/{qid}/history", response_model=list[PublicationHistoryEntry])
 def get_publication_history(qid: str = _QID, user: User = Depends(_writer)):
     """Who changed the publication, when and in which version; newest first."""
