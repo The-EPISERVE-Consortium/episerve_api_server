@@ -16,9 +16,9 @@ A publication is one file on the branch `main` of the lakeFS repository `publica
 pp/qq/rr/<QID>/<QID>.fdo.json    the metadata record (spec fdo)
 ```
 
-Since specs 0.25.0 its content (title, authors, year, venue, DOI, abstract, keywords, record version) is in the
-schema.org profile of the FDO (`@type: ScholarlyArticle`) and there is no component. What you read, export and
-upload with the API and the client is still the record of the `publication` spec (`version`, `publication`,
+Its content (title, authors, year, venue, DOI, abstract, keywords, record version) is in the
+schema.org profile of the FDO (`@type: ScholarlyArticle`); there is no component. What you read, export and
+upload with the API and the client is the record of the `publication` spec (`version`, `publication`,
 `keywords`): the server maps it to the profile and back, keeps the display name, the description and the
 modified time, and validates both.
 
