@@ -30,7 +30,9 @@ _TOP_N = 3  # runs shown while "Show all runs" is off
 _PAGE_SIZES = (10, 25, 50, 0)  # Quasar uses zero for an unpaginated table
 _BEST_LABELS = {"mae": "Lowest MAE", "rmse": "Lowest RMSE", "coverage": "Closest to 80%", "interval_score": "Lowest interval score"}
 # Metric cells show formatted strings; sort on the raw numbers, missing values last when ascending.
-_RADAR_SIZES = {5: "Show top 5", 10: "Show top 10", 0: "Show all"}  # models in the radar chart; 0 = all
+_RADAR_PER_MODEL = -1  # radar choice: the best run of each model
+_RADAR_SIZES = {5: "Show top 5 runs", 10: "Show top 10 runs", 0: "Show all runs",
+               _RADAR_PER_MODEL: "Best run per model"}  # 0 = all runs
 _RADAR_COLORS = ("#1b8a5a", "#9b7a3c", "#a5708f", "#6f7a9b", "#c26a4a", "#3d8fa6", "#7d8c3c", "#8a5fb0", "#b0875f",
                  "#5f9b8a")
 _RADAR_TOOLTIP = (
@@ -364,9 +366,10 @@ def register_leaderboard_page() -> None:
 
             @ui.refreshable
             def radar_view():
-                """Compare the best run of each model on all metrics in one radar chart, below the table."""
+                """Compare runs (or each model's best run) on all metrics in one radar chart, below the table."""
                 entries = filter_entries(board.entries, state["model"], state["min_days"], state["text"])
-                data = radar_data(entries, state["radar_top"] or None)
+                per_model = state["radar_top"] == _RADAR_PER_MODEL
+                data = radar_data(entries, None if per_model else (state["radar_top"] or None), per_model)
                 if not data["axes"]:
                     return
                 with ui.column().classes("w-full gap-1 epi-leaderboard-radar"):
@@ -374,20 +377,20 @@ def register_leaderboard_page() -> None:
                         with ui.column().classes("gap-0"):
                             ui.label("Model comparison").classes("epi-benchmark-heading").props(
                                 "role=heading aria-level=2")
-                            ui.label("Best run of each model. Each axis is scaled across the models shown; "
-                                     "further out is better. Hover a polygon for the raw scores."
+                            ui.label("Each axis is scaled across the polygons shown; further out is better. "
+                                     "Hover a polygon for the raw scores."
                                      ).classes("epi-benchmark-note")
                         ui.select(_RADAR_SIZES, value=state["radar_top"], on_change=set_radar_top).props(
-                            "outlined dense aria-label='Number of models in the radar chart'")
+                            "outlined dense aria-label='Runs shown in the radar chart'")
                     ui.echart(radar_options(data)).classes("epi-leaderboard-radar-chart").props(
                         "aria-label='Radar chart comparing the best run of each model on MAE, RMSE, coverage and "
                         "interval score'")
 
             def set_radar_top(e):
-                """Change how many models the radar chart shows.
+                """Change which runs the radar chart shows.
 
                 Args:
-                    e: Value change carrying 5, 10 or 0 (all).
+                    e: Value change carrying 5, 10, 0 (all runs) or -1 (best per model).
                 """
                 state["radar_top"] = e.value
                 radar_view.refresh()

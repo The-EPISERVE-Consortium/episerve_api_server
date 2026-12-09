@@ -126,12 +126,19 @@ def _full(qid, name, mae, rmse, cov, iscore):
     return _entry(qid, name, mae=mae, rmse=rmse, coverage=cov, interval_score=iscore)
 
 
+def test_radar_shows_one_polygon_per_run_named_with_its_qid():
+    entries = [_full("Q1", "a", 1, 2, 0.8, 10), _full("Q2", "a", 5, 6, 0.5, 50), _full("Q3", "b", 2, 3, 0.7, 20)]
+    data = radar_data(entries, limit=2)
+    assert [m["name"] for m in data["models"]] == ["a · Q1", "a · Q2"]
+    assert len(radar_data(entries, limit=None)["models"]) == 3
+
+
 def test_radar_keeps_the_best_run_per_model_and_limits_the_models():
     entries = [_full("Q1", "a", 1, 2, 0.8, 10), _full("Q2", "a", 5, 6, 0.5, 50), _full("Q3", "b", 2, 3, 0.7, 20),
                _full("Q4", "c", 3, 4, 0.6, 30)]
-    data = radar_data(entries, limit=2)
+    data = radar_data(entries, limit=2, per_model=True)
     assert [m["run_qid"] for m in data["models"]] == ["Q1", "Q3"]
-    assert radar_data(entries, limit=None)["models"][-1]["run_qid"] == "Q4"
+    assert radar_data(entries, limit=None, per_model=True)["models"][-1]["run_qid"] == "Q4"
 
 
 def test_radar_scales_each_axis_with_one_as_best_and_coverage_by_distance_to_80():
