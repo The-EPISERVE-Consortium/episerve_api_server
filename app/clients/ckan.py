@@ -157,6 +157,36 @@ def list_pathogen_cards() -> list[dict]:
     return cards
 
 
+def list_publications() -> list[dict]:
+    """Return the publications from CKAN (type-publication group)."""
+    publications = []
+    for pkg in _group_packages("type-publication"):
+        extras = {e["key"]: e["value"] for e in pkg.get("extras", [])}
+        qid = extras.get("qid", "")
+        record_url = next((r["url"] for r in pkg.get("resources", []) if r.get("name") == "publication.json"), "")
+        year = extras.get("year", "")
+        publications.append({
+            "qid": qid,
+            "title": pkg.get("title", ""),
+            "authors": [a for a in extras.get("authors", "").split("; ") if a],
+            "year": int(year) if year.isdigit() else None,
+            "publication_type": extras.get("publication_type", ""),
+            "venue": extras.get("venue", ""),
+            "doi": extras.get("doi", ""),
+            "keywords": [k for k in extras.get("keywords", "").split(",") if k],
+            "record_version": extras.get("record_version", ""),
+            "license": pkg.get("license_id") or "",
+            "access": extras.get("access", ""),
+            "valid": {"true": True, "false": False}.get(extras.get("publication_valid")),
+            "last_modified": extras.get("modified", ""),
+            # the lakeFS commit the catalog links to
+            "version": parse_qs(urlsplit(record_url).query).get("version", [""])[0],
+            "record_url": record_url,
+            "doip_url": _doip_url(qid) if qid else "",
+        })
+    return publications
+
+
 def list_scenario_cards() -> list[dict]:
     """Return the scenario cards from CKAN (type-scenario-card group), drafts included."""
     cards = []

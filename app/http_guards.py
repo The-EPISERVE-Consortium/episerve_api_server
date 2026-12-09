@@ -28,7 +28,7 @@ SECURITY_HEADERS = [
 
 # The data routes that read the catalog or the object store; the UI, its assets and /health are not limited.
 LIMITED_PREFIXES = ("/datasets", "/models", "/model-runs", "/benchmarks", "/lineage", "/pathogen-cards",
-                    "/scenario-cards", "/schemas", "/validate")
+                    "/scenario-cards", "/publications", "/schemas", "/validate")
 RATE_PER_SECOND = 10.0     # sustained requests per second and client address
 RATE_BURST = 30            # requests a client may send at once
 MAX_CLIENTS = 10_000       # bounds the memory when someone invents many addresses

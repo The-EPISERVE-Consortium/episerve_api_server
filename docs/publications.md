@@ -1,0 +1,65 @@
+# Publications
+
+A publication is bibliographic metadata of a paper (title, authors, year, venue, DOI, abstract) with
+**keywords** from a controlled vocabulary, so that publications on a topic can be found. Only
+metadata is stored; there is no PDF. A publication has no status: once it is valid it is in the
+catalog. The format is the spec `publication` of
+[episerve_specs](https://github.com/The-EPISERVE-Consortium/episerve_specs/blob/main/src/episerve_specs/specs/publication/README.md).
+Links to pathogen cards, models and datasets are planned and will only add fields.
+
+## Where publications are stored
+
+A publication is two files on the branch `main` of the lakeFS repository `publications`
+(`LAKEFS_PUBLICATIONS_REPO`):
+
+```text
+pp/qq/rr/<QID>/<QID>.fdo.json                the metadata record (spec fdo)
+pp/qq/rr/<QID>/components/publication.json   the publication
+```
+
+The record's `profile.name` is `publication-<publication.id>` and the QID is derived from it, so an
+id never changes. With a DOI the id is the DOI in lower case with every run of other characters
+replaced by one hyphen (`10.1016/S0140-6736(20)30183-5` is `10-1016-s0140-6736-20-30183-5`): a DOI
+can be added once. Without a DOI the server derives the id from the first author, the year and the
+first words of the title, unless you give `publication.id`. The sync flow
+`sync-ckan-with-lakefs-publications` copies publications into CKAN (group `type-publication`); it
+runs every hour, and the API server starts it after each change. Each keyword becomes a CKAN tag.
+
+## Keywords
+
+The keywords of a publication are ids from a fixed vocabulary, which is part of the specs package
+(`keywords.json` of the spec). A keyword that is not in it is refused, and the error names close
+matches, synonyms included. `GET /publications/keywords` lists the terms, each with an English and
+a German label, synonyms and an optional broader term. A new term needs a new release of the specs.
+
+## Reading
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /publications` | the publications in the catalog; filter with `keyword=` (repeat it to require several; a broader term also finds the publications tagged with a term below it), `year=` and `q=` (text in title or authors) |
+| `GET /publications/keywords` | the keyword vocabulary |
+| `GET /publications/{qid}?version=` | one publication, read through DOIP, with its validation result |
+
+## Writing
+
+Writing needs the right `publications` (or `admin`). Every write either commits a valid publication
+or changes nothing, and accepts `dry_run=true`: the answer then shows the record and nothing is stored.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /publications` | adds a publication from a hand-made record: `{"publication": {...}, "keywords": [...], "license": "cc-zero"}` |
+| `POST /publications/import-doi` | adds a publication from a DOI: `{"doi": "10.…", "keywords": [...]}`; title, authors, year, venue, type and abstract come from Crossref. The DOI may be written as a `https://doi.org/` link |
+| `PUT /publications/{qid}/keywords` | replaces the keywords (`{"keywords": [...]}`; an empty list removes them) |
+| `GET /publications/{qid}/document` | the record and its metadata record as stored, at the newest version |
+| `PUT /publications/{qid}/document?base=` | replaces the record by an edited copy; `base` is the version it was downloaded at, and a change since then is refused with `409` |
+| `GET /publications/{qid}/history` | who changed the publication, when and in which version |
+
+The version of a record is set by the server: `0.1.0` for a new one, a patch step for a change of
+keywords, a minor step for a replaced record. The catalog title and description follow the title,
+authors, year and venue.
+
+```bash
+episerve publication import-doi 10.1016/S0140-6736(20)30183-5 --keyword sars-cov-2 --keyword epidemiological-parameters
+episerve publication add paper.json
+episerve publication list --keyword forecasting
+```

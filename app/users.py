@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from app import db
 from app.secrets import require_secret
 
-RIGHTS = ("runs", "benchmarks", "blackboard", "pathogen-cards", "scenario-cards", "admin")
+RIGHTS = ("runs", "benchmarks", "blackboard", "pathogen-cards", "scenario-cards", "publications", "admin")
 
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 

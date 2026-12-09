@@ -105,3 +105,13 @@ def trigger_scenario_card_sync() -> dict:
     response.raise_for_status()
     data = response.json()
     return {"prefect_flow_run_id": data["id"], "status": data.get("state", {}).get("type", "SCHEDULED")}
+
+
+def trigger_publication_sync() -> dict:
+    """Start the sync of the publications into the catalog now, instead of at its next scheduled run."""
+    deployment_id = _deployment_id(settings.prefect_publication_sync_deployment)
+    url = f"{settings.prefect_api_url}/deployments/{deployment_id}/create_flow_run"
+    response = httpx.post(url, headers=_headers(), content=json.dumps({}))
+    response.raise_for_status()
+    data = response.json()
+    return {"prefect_flow_run_id": data["id"], "status": data.get("state", {}).get("type", "SCHEDULED")}

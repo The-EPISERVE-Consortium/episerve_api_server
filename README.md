@@ -2,7 +2,7 @@
 
 REST API and web interface of the EPISERVE epidemiological surveillance platform (FastAPI and
 NiceGUI): find datasets, models and model runs, start runs, compare models on benchmarks, and
-read and maintain pathogen and scenario cards.
+read and maintain pathogen cards, scenario cards and publications.
 
 **Documentation: <https://the-episerve-consortium.github.io/episerve_api_server/>**
 
@@ -19,7 +19,7 @@ curl -s https://api.episerve.zib.de/health
 curl -s https://api.episerve.zib.de/datasets | jq '.[0]'
 ```
 
-Reading needs no login; starting runs and changing benchmarks, pathogen or scenario cards needs a token
+Reading needs no login; starting runs and changing benchmarks, pathogen cards, scenario cards or publications needs a token
 (see [Using the API](https://the-episerve-consortium.github.io/episerve_api_server/using-the-api/)).
 
 ## Run it locally

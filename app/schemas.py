@@ -307,6 +307,86 @@ class ScenarioCardHistoryEntry(BaseModel):
     operation: str = ""
 
 
+class Publication(BaseModel):
+    """A publication as the catalog lists it."""
+
+    qid: str
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    publication_type: str = ""
+    venue: str = ""
+    doi: str = ""
+    keywords: list[str] = []             # ids of the keyword vocabulary (GET /publications/keywords)
+    record_version: str = ""
+    license: str = ""
+    access: str = ""
+    valid: bool | None = None            # None: not checked
+    last_modified: str = ""
+    version: str = ""                    # lakeFS commit the catalog links to
+    record_url: str = ""
+    doip_url: str = ""
+
+
+class PublicationDocument(Publication):
+    """A publication with its record (spec publication of episerve_specs) at ``version``."""
+
+    record: dict[str, Any]
+    issues: list[dict[str, Any]] = []
+
+
+class Keyword(BaseModel):
+    """A term of the controlled keyword vocabulary."""
+
+    id: str
+    label: dict[str, str]                # en, de
+    synonyms: list[str] = []
+    broader: str | None = None           # id of the wider term
+
+
+class PublicationCreate(BaseModel):
+    """A new publication: the QID comes from ``publication.id`` (with a DOI: the DOI), the server adds the version and the FDO."""
+
+    publication: dict[str, Any]          # title, authors, year, ... (spec publication); id is derived when left out
+    keywords: list[str] = []             # ids from GET /publications/keywords
+    license: str = "cc-zero"             # a catalog licence id for the metadata
+
+
+class PublicationImport(BaseModel):
+    """A new publication from the metadata Crossref holds for a DOI."""
+
+    doi: str                             # 10.xxxx/yyyy, or a doi.org link
+    keywords: list[str] = []
+    license: str = "cc-zero"
+
+
+class PublicationKeywords(BaseModel):
+    keywords: list[str]                  # replaces the keywords of the publication
+
+
+class PublicationChange(BaseModel):
+    """The result of a write."""
+
+    qid: str
+    version: str                         # the lakeFS commit with the change (with dry_run: the head)
+    record_version: str = ""
+    operation: str
+    valid: bool
+    issues: list[dict[str, Any]] = []    # warnings (a change with errors is refused)
+    dry_run: bool = False
+    sync: str = ""                       # whether the catalog sync was started
+    record: dict[str, Any] | None = None  # with dry_run: the record as it would be stored
+    fdo: dict[str, Any] | None = None
+
+
+class PublicationHistoryEntry(BaseModel):
+    version: str
+    at: int                              # Unix time
+    message: str
+    user: str
+    operation: str = ""
+
+
 class ConfigCheckRequest(BaseModel):
     config: dict[str, Any]
 

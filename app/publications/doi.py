@@ -1,0 +1,110 @@
+"""Look up a DOI at Crossref and turn the answer into the ``publication`` block of the spec."""
+
+from __future__ import annotations
+
+import html
+import re
+from urllib.parse import quote
+
+import httpx
+
+from app.pathogen_cards.edit import EditError
+
+CROSSREF = "https://api.crossref.org/works/"
+TIMEOUT = 15
+# The Crossref work types we know; everything else is "other".
+TYPES = {
+    "journal-article": "article", "proceedings-article": "article", "posted-content": "preprint",
+    "book": "book", "monograph": "book", "edited-book": "book", "book-chapter": "chapter",
+    "report": "report", "dissertation": "thesis",
+}
+_DOI = re.compile(r"^10\.[0-9]{4,9}/\S+$")
+_PREFIX = re.compile(r"^(https?://(dx\.)?doi\.org/|doi:)", re.IGNORECASE)
+
+
+class LookupFailed(Exception):
+    """Crossref could not be reached or answered with an error (HTTP 502)."""
+
+
+def normalise(doi: str) -> str:
+    """The bare DOI: without ``https://doi.org/`` or ``doi:``. EditError if it is not a DOI."""
+    bare = _PREFIX.sub("", (doi or "").strip())
+    if not _DOI.match(bare):
+        raise EditError(f"'{doi}' is not a DOI (expected 10.<registrant>/<suffix>).")
+    return bare
+
+
+def _abstract(text) -> str | None:
+    """The abstract without its JATS tags, or None."""
+    if not isinstance(text, str):
+        return None
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    plain = re.sub(r"\s+", " ", plain).strip()
+    plain = re.sub(r"^abstract\s+", "", plain, flags=re.IGNORECASE)
+    return plain or None
+
+
+def _year(work: dict) -> int | None:
+    for key in ("issued", "published", "published-print", "published-online", "created"):
+        parts = (work.get(key) or {}).get("date-parts") or [[None]]
+        year = parts[0][0] if parts and parts[0] else None
+        if isinstance(year, int):
+            return year
+    return None
+
+
+def _author(entry: dict) -> dict | None:
+    family, given = (entry.get("family") or "").strip(), (entry.get("given") or "").strip()
+    name = f"{family}, {given}" if family and given else family or given or (entry.get("name") or "").strip()
+    if not name:
+        return None
+    author = {"name": name}
+    orcid = re.search(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$", entry.get("ORCID") or "")
+    if orcid:
+        author["orcid"] = orcid.group(0)
+    return author
+
+
+def publication_from_work(work: dict, doi: str) -> dict:
+    """The ``publication`` block (without ``id``) of a Crossref work. EditError when it lacks title, authors or year."""
+    title = " ".join(re.sub(r"<[^>]+>", "", (work.get("title") or [""])[0]).split())
+    authors = [a for a in (_author(e) for e in work.get("author") or [] if isinstance(e, dict)) if a]
+    year = _year(work)
+    missing = [n for n, v in (("title", title), ("authors", authors), ("year", year)) if not v]
+    if missing:
+        raise EditError(f"Crossref has no {', '.join(missing)} for {doi}; add the publication by hand instead.")
+    venue = ((work.get("container-title") or [None])[0] or "").strip() or None
+    publication = {"title": title, "authors": authors, "year": year,
+                   "type": TYPES.get(work.get("type"), "other"), "doi": doi,
+                   "url": f"https://doi.org/{doi}"}
+    if venue:
+        publication["venue"] = venue
+    abstract = _abstract(work.get("abstract"))
+    if abstract:
+        publication["abstract"] = abstract
+    return publication
+
+
+def lookup(doi: str, get=None) -> dict:
+    """The ``publication`` block for a DOI from Crossref.
+
+    Raises:
+        EditError: not a DOI, unknown to Crossref, or without the required fields.
+        LookupFailed: Crossref could not be reached or failed.
+    """
+    bare = normalise(doi)
+    get = get or httpx.get
+    try:
+        response = get(CROSSREF + quote(bare, safe="/"), timeout=TIMEOUT, follow_redirects=True,
+                       headers={"User-Agent": "episerve-api-server (https://api.episerve.zib.de)"})
+    except httpx.HTTPError as e:
+        raise LookupFailed(str(e)) from e
+    if response.status_code == 404:
+        raise EditError(f"Crossref does not know the DOI {bare}.")
+    if response.status_code != 200:
+        raise LookupFailed(f"Crossref answered {response.status_code}")
+    try:
+        work = response.json()["message"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise LookupFailed("Crossref sent an answer that is not understood") from e
+    return publication_from_work(work, bare)

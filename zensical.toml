@@ -24,6 +24,7 @@ nav = [
   ] },
   { "Pathogen cards" = "pathogen-cards.md" },
   { "Scenario cards" = "scenario-cards.md" },
+  { "Publications" = "publications.md" },
   { "Specs and lineage" = "specs-and-lineage.md" },
   { "Web interface" = "web-ui.md" },
   { "Running locally" = "development.md" },
