@@ -12,7 +12,7 @@ A benchmark is one series of a processed dataset:
 - any number of equality **filters** (`filters`: a list of `{column, value}`), needed when one
   column does not identify a series, e.g. `Bundesland_id = 5` and `Altersgruppe = 35-59`. The API
   takes any number; the designer form offers up to five. The first filter is also given as
-  `filter_column` / `filter_value`, which older clients still use;
+  `filter_column` / `filter_value`;
 - the **input range** `history_start`..`history_end`: what a model run may see. The start is
   optional; if the end is empty, the last observation before the test start is used;
 - the **reference range** `test_start`..`test_end`: what forecasts are scored against;
