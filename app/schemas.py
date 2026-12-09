@@ -106,6 +106,7 @@ class ScenarioCardDocument(ScenarioCard):
     valid: bool
     issues: list[dict[str, Any]] = []
     pathogen_card_checked: bool = False
+    resolved: dict[str, dict[str, Any]] = {}   # parameter -> the pinned card's record it takes (unit, summary, source ...)
 
 
 class PathogenCardEvidence(BaseModel):

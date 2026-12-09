@@ -76,32 +76,67 @@ def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
     return entry, document, version or ""
 
 
-def pinned_card_issues(document: dict) -> tuple[list[dict], bool]:
-    """The issues of checking a scenario against the pathogen card it pins, and whether that card was read.
+def _read_pinned(document: dict) -> tuple[list[dict], dict | None]:
+    """The issues of checking a scenario against the pathogen card it pins, and that card's document.
 
-    A scenario without a card gives ``([], False)``; a card that cannot be read at the pinned commit, or
-    whose checksum differs, is an error.
+    A scenario without a card gives ``([], None)``; a card that cannot be read at the pinned commit, or
+    whose checksum differs, is an error and gives no document.
     """
     link = _dict(_dict(document.get("pathogen")).get("card"))
     qid, commit, sha256 = link.get("qid"), link.get("commit"), link.get("sha256")
     if not all(isinstance(v, str) for v in (qid, commit, sha256)):
-        return [], False  # no card, or one the schema already reports
+        return [], None  # no card, or one the schema already reports
     try:
         content = doip_client.fetch_component(qid, PATHOGEN_CARD_FILE, version=commit)
     except Exception as e:
-        return [{"severity": "error", "path": "pathogen/card", "message": f"the pathogen card could not be read: {e}"}], False
+        return [{"severity": "error", "path": "pathogen/card", "message": f"the pathogen card could not be read: {e}"}], None
     if content is None:
         return [{"severity": "error", "path": "pathogen/card",
-                 "message": f"{qid} is not in pathogen-cards at commit {commit[:12]}"}], False
+                 "message": f"{qid} is not in pathogen-cards at commit {commit[:12]}"}], None
     actual = hashlib.sha256(content).hexdigest()
     if actual != sha256:
         return [{"severity": "error", "path": "pathogen/card/sha256",
-                 "message": f"the card at that commit has checksum {actual}"}], False
+                 "message": f"the card at that commit has checksum {actual}"}], None
     try:
         card = json.loads(content)
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return [{"severity": "error", "path": "pathogen/card", "message": "the pinned card is not JSON"}], False
-    return [issue.to_dict() for issue in check_scenario_pathogen_card(document, _dict(card))], True
+        return [{"severity": "error", "path": "pathogen/card", "message": "the pinned card is not JSON"}], None
+    card = _dict(card)
+    return [issue.to_dict() for issue in check_scenario_pathogen_card(document, card)], card
+
+
+def pinned_card_issues(document: dict) -> tuple[list[dict], bool]:
+    """The issues of checking a scenario against the pathogen card it pins, and whether that card was read."""
+    issues, card = _read_pinned(document)
+    return issues, card is not None
+
+
+_RESOLVED = ("parameter", "unit", "summary", "distribution", "reproduction_type", "subtype", "context",
+             "excluded_reason", "superseded_by")
+
+
+def resolved_records(document: dict, card: dict | None) -> dict[str, dict]:
+    """For each parameter taken from a record of the pinned card, what that record says, so that a reader sees
+    the value without opening the card. Nothing is stored: the card file keeps only the record's id.
+
+    A record that is not on the card is listed with ``found: false``; without the card the result is empty.
+    """
+    if card is None:
+        return {}
+    records = {r.get("id"): r for r in card.get("records") or [] if isinstance(r, dict)}
+    resolved = {}
+    for key, value in _dict(_dict(document.get("pathogen")).get("parameters")).items():
+        value = _dict(value)
+        if value.get("type") != "record":
+            continue
+        record = records.get(value.get("record"))
+        if record is None:
+            resolved[key] = {"record": value.get("record"), "found": False}
+            continue
+        resolved[key] = {"record": value.get("record"), "found": True,
+                         **{k: record[k] for k in _RESOLVED if record.get(k) is not None},
+                         "doi": _dict(record.get("source")).get("doi")}
+    return resolved
 
 
 @router.get("", response_model=list[ScenarioCard])
@@ -116,11 +151,12 @@ def get_scenario_card(qid: str, version: str | None = _VERSION):
     the pathogen card it pins. Drafts are served too; see ``status``."""
     entry, document, version = _read(qid, version)
     issues = validate(document, spec="scenario-card").to_dict()["issues"]
-    pinned, checked = pinned_card_issues(document)
+    pinned, pathogen_card = _read_pinned(document)
     issues = sorted(issues + pinned, key=lambda issue: issue["severity"] != "error")
     return {**entry, "status": _status(document), "version": version, "card": document,
             "valid": not any(i["severity"] == "error" for i in issues), "issues": issues,
-            "pathogen_card_checked": checked}
+            "pathogen_card_checked": pathogen_card is not None,
+            "resolved": resolved_records(document, pathogen_card)}
 
 
 # --- writing (needs the right ``scenario-cards``) ---

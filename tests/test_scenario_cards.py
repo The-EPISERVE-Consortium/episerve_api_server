@@ -25,8 +25,11 @@ EXAMPLE = json.loads(resources.files("episerve_specs.specs.scenario_card").joinp
 PATHOGEN_CARD = json.dumps({
     "card": {"card_version": "0.3.0", "status": "draft"},
     "subtypes": [{"id": "delta", "name": "Delta"}],
-    "records": [{"id": "ev-0126", "parameter": "reproduction_number", "subtype": "delta"},
-                {"id": "ev-0122", "parameter": "latent_period", "subtype": "delta"}],
+    "records": [{"id": "ev-0126", "parameter": "reproduction_number", "subtype": "delta", "unit": "1",
+                 "reproduction_type": "basic", "summary": {"mean": 4.9}, "source": {"doi": "10.2807/x"},
+                 "context": {"country": "China"}},
+                {"id": "ev-0122", "parameter": "latent_period", "subtype": "delta", "unit": "days",
+                 "summary": {"mean": 3.9, "median": None}}],
 }).encode()
 
 
@@ -98,6 +101,40 @@ def test_a_card_is_read_at_the_catalog_version_and_checked_against_its_pathogen_
     assert body["issues"] == [] and body["pathogen_card_checked"] is True
     assert body["card"]["scenario"]["id"] == "covid-delta-homogeneous-1m"
     assert asked == [(QID, "scenario-card.json", COMMIT), (PATHOGEN_QID, "pathogen-card.json", PINNED)]
+
+
+def test_the_records_a_card_takes_are_resolved_for_the_reader(catalog, card):
+    body = client.get(f"/scenario-cards/{QID}").json()
+    resolved = body["resolved"]
+    assert set(resolved) == {"latent_period", "reproduction_number"}      # the manual one is not listed
+    assert resolved["reproduction_number"] == {
+        "record": "ev-0126", "found": True, "parameter": "reproduction_number", "unit": "1",
+        "reproduction_type": "basic", "summary": {"mean": 4.9}, "subtype": "delta",
+        "context": {"country": "China"}, "doi": "10.2807/x"}
+    assert resolved["latent_period"]["summary"] == {"mean": 3.9, "median": None}
+    assert "excluded_reason" not in resolved["latent_period"]
+
+
+def test_an_excluded_record_says_why(catalog, card):
+    document, _, store = card
+    pathogen = json.loads(PATHOGEN_CARD)
+    pathogen["records"][1]["excluded_reason"] = "duplicate"
+    store[PATHOGEN_QID] = json.dumps(pathogen).encode()
+    document["pathogen"]["card"]["sha256"] = hashlib.sha256(store[PATHOGEN_QID]).hexdigest()
+    assert client.get(f"/scenario-cards/{QID}").json()["resolved"]["latent_period"]["excluded_reason"] == "duplicate"
+
+
+def test_nothing_is_resolved_without_the_pinned_card(catalog, card):
+    _, _, store = card
+    store.clear()
+    assert client.get(f"/scenario-cards/{QID}").json()["resolved"] == {}
+
+
+def test_a_record_that_is_not_on_the_card_is_marked(catalog, card):
+    document, _, _ = card
+    document["pathogen"]["parameters"]["latent_period"]["record"] = "ev-9999"
+    resolved = client.get(f"/scenario-cards/{QID}").json()["resolved"]
+    assert resolved["latent_period"] == {"record": "ev-9999", "found": False}
 
 
 def test_a_missing_pinned_card_makes_it_invalid(catalog, card):

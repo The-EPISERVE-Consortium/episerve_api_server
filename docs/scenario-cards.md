@@ -38,6 +38,12 @@ commit: the card must be there with the pinned SHA-256, and each record the scen
 exist, be about the parameter it fills and fit the scenario's subtype (`pathogen_card_checked`
 says whether the card was read). Errors come first.
 
+`resolved` shows what the records say, so that a reader sees the values without opening the pathogen
+card: for each parameter that takes a record, the record's `unit`, `summary`, `distribution`,
+`reproduction_type`, `subtype`, `context` (country and period), `doi` and, if it has them, `excluded_reason`
+or `superseded_by`. A record that is not on the pinned card has `found: false`. It is computed when the card is
+read and is not stored; without the pinned card, `resolved` is empty.
+
 ```bash
 curl -s "$API/scenario-cards?status=all"
 curl -s "$API/scenario-cards/Q2455992909918" | jq '.valid, .issues'
