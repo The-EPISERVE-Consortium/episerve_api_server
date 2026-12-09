@@ -33,7 +33,7 @@ def _no_lakefs_for_benchmark_qids(monkeypatch):
 def _no_pubmed(monkeypatch):
     """No test asks PubMed (tests/test_pubmed_abstract.py tests the lookup with a fake)."""
     from app.publications import doi
-    monkeypatch.setattr(doi, "pubmed_abstract", lambda doi_, get=None: None)
+    monkeypatch.setattr(doi, "_pubmed_article", lambda doi_, get=None: None)
 
 
 @pytest.fixture(autouse=True)

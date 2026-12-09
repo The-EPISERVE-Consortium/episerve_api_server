@@ -53,7 +53,7 @@ or changes nothing, and accepts `dry_run=true`: the answer then shows the record
 | Endpoint | What it does |
 |---|---|
 | `POST /publications` | adds a publication from a hand-made record: `{"publication": {...}, "keywords": [...], "license": "cc-zero"}` |
-| `POST /publications/import-doi` | adds a publication from a DOI: `{"doi": "10.…", "keywords": [...]}`; title, authors, year, venue and type come from Crossref, and so does the abstract; when Crossref has none, PubMed (NCBI E-utilities, found by DOI) is asked for it, and its abstract is taken only from the article with exactly that DOI. A PubMed that does not answer never fails the import. The DOI may be written as a `https://doi.org/` link |
+| `POST /publications/import-doi` | adds a publication from a DOI: `{"doi": "10.…", "keywords": [...]}`; title, authors, year, venue and type come from Crossref, and so does the abstract. When Crossref has no abstract, PubMed (NCBI E-utilities, found by DOI) is asked for it; its labelled sections ("BACKGROUND: …") stay paragraphs of their own, as in the source. When Crossref does not know the DOI, or lacks the title, authors or year, PubMed supplies the whole record. Only the article whose own DOI is exactly the one given is used. A PubMed that does not answer never fails the import. The DOI may be written as a `https://doi.org/` link |
 | `PUT /publications/{qid}/keywords` | replaces the keywords (`{"keywords": [...]}`; an empty list removes them) |
 | `GET /publications/{qid}/document` | the record and its metadata record as stored, at the newest version |
 | `PUT /publications/{qid}/document?base=` | replaces the record by an edited copy; `base` is the version it was downloaded at, and a change since then is refused with `409` |
