@@ -1,10 +1,11 @@
-"""Protocol-level guards for every HTTP request: a body size limit, HEAD support and security headers.
+"""Protocol-level guards for every HTTP request: a body size limit, a rate limit, HEAD support and security headers.
 
 Plain ASGI middleware (not ``BaseHTTPMiddleware``) so request bodies are never buffered here and WebSocket traffic
 passes untouched.
 """
 
 import json
+import time
 
 # No JSON route of this API needs more; a larger body is refused before anything parses it.
 MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -16,6 +17,22 @@ SECURITY_HEADERS = [
     # the password reset link carries its token in the URL: other sites get the origin only
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
 ]
+
+
+# The data routes that read the catalog or the object store; the UI, its assets and /health are not limited.
+LIMITED_PREFIXES = ("/datasets", "/models", "/model-runs", "/benchmarks", "/lineage", "/pathogen-cards",
+                    "/scenario-cards", "/schemas", "/validate")
+RATE_PER_SECOND = 10.0     # sustained requests per second and client address
+RATE_BURST = 30            # requests a client may send at once
+MAX_CLIENTS = 10_000       # bounds the memory when someone invents many addresses
+
+
+_buckets: dict[str, tuple[float, float]] = {}   # address -> (tokens, time of the last request)
+
+
+def reset_rate_limits() -> None:
+    """Forget every client's count (for tests)."""
+    _buckets.clear()
 
 
 class _TooLarge(Exception):
@@ -72,6 +89,48 @@ class BodyLimitMiddleware:
                 await _send_413(send, self.max_bytes)
 
 
+class RateLimitMiddleware:
+    """Answer 429 with ``Retry-After`` to a client address that sends more than ``rate`` requests per second
+    (with a burst of ``burst``) to the data routes. Behind the gateway the address is the last entry of
+    ``X-Forwarded-For``. Buckets live in this process only: a restart resets them, and a second replica would
+    count separately, so this protects a single pod from one noisy client; it is not a global limit."""
+
+    def __init__(self, app, rate: float = RATE_PER_SECOND, burst: int = RATE_BURST, clock=time.monotonic):
+        self.app = app
+        self.rate = rate
+        self.burst = burst
+        self.clock = clock
+
+    def _wait(self, address: str) -> int:
+        """0 when the request may go on, else the seconds to wait."""
+        now = self.clock()
+        tokens, last = _buckets.pop(address, (float(self.burst), now))
+        tokens = min(float(self.burst), tokens + (now - last) * self.rate)
+        allowed = tokens >= 1
+        _buckets[address] = (tokens - 1 if allowed else tokens, now)
+        while len(_buckets) > MAX_CLIENTS:
+            del _buckets[next(iter(_buckets))]
+        return 0 if allowed else max(1, int((1 - tokens) / self.rate) + 1)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith(LIMITED_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        from app.login_guard import client_ip
+        headers = dict(scope["headers"])
+        forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1")
+        peer = scope["client"][0] if scope.get("client") else None
+        wait = self._wait(client_ip(forwarded, peer))
+        if wait:
+            body = json.dumps({"detail": "Too many requests; slow down"}).encode()
+            await send({"type": "http.response.start", "status": 429,
+                        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+                                    (b"retry-after", str(wait).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
+
 class HeadMiddleware:
     """Serve HEAD like GET without a body (the routes of this app only declare GET)."""
 
@@ -116,4 +175,5 @@ def install(app) -> None:
     """Add the guards to a FastAPI app. The last one added is the outermost: the body limit sees a request first."""
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(HeadMiddleware)
+    app.add_middleware(RateLimitMiddleware)
     app.add_middleware(BodyLimitMiddleware)

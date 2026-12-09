@@ -1,25 +1,31 @@
+import logging
 from episerve_specs import InvalidParameterSchema
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from app.clients import ckan as ckan_client
+from app.clients.ckan import CATALOG_CACHE_CONTROL
 from app.routers.specs import read_json_body
 from app.model_config import config_defaults, config_problems
 from app.schemas import ConfigCheckRequest, ConfigCheckResult, Model
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/models", tags=["models"])
 
 
 @router.get("", response_model=list[Model])
-def get_models():
+def get_models(response: Response):
     try:
         models = ckan_client.list_models()
+        response.headers["Cache-Control"] = CATALOG_CACHE_CONTROL
         return [
             model if isinstance(model.get("parameters"), dict) else {**model, "parameters": None}
             for model in models
         ]
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+        logger.warning("CKAN error: %s", e)
+        raise HTTPException(status_code=502, detail="CKAN error")
 
 
 @router.post(
@@ -39,7 +45,8 @@ async def check_config(model: str, http_request: Request):
     try:
         models = await run_in_threadpool(ckan_client.list_models)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+        logger.warning("CKAN error: %s", e)
+        raise HTTPException(status_code=502, detail="CKAN error")
     match = next((m for m in models if model in (m["name"], m["qid"]) or model.upper() == m["qid"].upper()), None)
     if match is None:
         raise HTTPException(status_code=404, detail=f"unknown model '{model}'")

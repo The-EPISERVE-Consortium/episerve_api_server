@@ -2,7 +2,7 @@ import os
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from nicegui import ui
 from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards, scenario_cards
 from app import http_guards
@@ -162,6 +162,19 @@ _ROOT_HTML = """<!DOCTYPE html>
   <!--FOOTER_HTML-->
 </body>
 </html>"""
+
+
+_SECURITY_TXT = """Contact: mailto:conrad@zib.de
+Expires: 2027-12-09T00:00:00.000Z
+Preferred-Languages: en, de
+Canonical: https://api.episerve.zib.de/.well-known/security.txt
+"""
+
+
+@app.get("/.well-known/security.txt", response_class=PlainTextResponse, include_in_schema=False)
+def security_txt():
+    """How to report a vulnerability (RFC 9116)."""
+    return PlainTextResponse(_SECURITY_TXT)
 
 
 @app.get("/health")

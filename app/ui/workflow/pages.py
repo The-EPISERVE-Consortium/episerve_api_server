@@ -601,7 +601,8 @@ def register_workflow_pages():
                         ui.label("Add the run there once it has finished.").classes("text-sm text-gray-500")
                 ui.notify("Model run triggered", type="positive", position="top")
             except Exception as exc:
-                ui.notify(f"Prefect error: {exc}", type="negative", position="top")
+                logger.warning("Prefect error: %s", exc)
+                ui.notify("Prefect error", type="negative", position="top")
 
         header("/ui/run_workflow/5", api="model-runs", method="POST")
         with ui.column().classes("epi-page-padding w-full gap-5"):

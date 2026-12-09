@@ -28,6 +28,8 @@ from app.schemas import (
 )
 from app.users import User
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/scenario-cards", tags=["scenario cards"])
 log = logging.getLogger(__name__)
 
@@ -45,7 +47,8 @@ def _catalog() -> list[dict]:
     try:
         return ckan_client.list_scenario_cards()
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+        logger.warning("CKAN error: %s", e)
+        raise HTTPException(status_code=502, detail="CKAN error")
 
 
 def _require_open(qid: str, fdo: dict, user: User | None) -> None:
@@ -76,7 +79,8 @@ def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
     try:
         content = doip_client.fetch_component(entry["qid"], CARD_FILE, version=version)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"DOIP error: {e}")
+        logger.warning("DOIP error: %s", e)
+        raise HTTPException(status_code=502, detail="DOIP error")
     if content is None:
         raise HTTPException(status_code=404, detail="the card is not there at this version")
     try:
@@ -195,7 +199,8 @@ def _run(call):
     except HTTPException:
         raise
     except (LakeFSException, Urllib3Error, OSError) as e:      # lakeFS refused or cannot be reached
-        raise HTTPException(status_code=502, detail=f"lakeFS error: {e}")
+        logger.warning("lakeFS error: %s", e)
+        raise HTTPException(status_code=502, detail="lakeFS error")
     except Exception:
         log.exception("scenario card request failed")
         raise HTTPException(status_code=500, detail="Internal error; see the server log.")

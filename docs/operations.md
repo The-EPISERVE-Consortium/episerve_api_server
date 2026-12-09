@@ -22,7 +22,6 @@ secrets from the cluster.
 | `LAKEFS_SCENARIO_CARDS_REPO` | `scenario-cards` | written by the scenario card endpoints |
 | `LAKEFS_BRANCH` | `main` | |
 | `CKAN_URL` | `https://data.episerve.zib.de` | |
-| `CKAN_API_TOKEN` | — | secret `ckan-credentials` |
 | `DOIP_URL` | `https://doip.episerve.zib.de` | |
 | `PREFECT_API_URL` | — | |
 | `PREFECT_API_KEY` | — | |

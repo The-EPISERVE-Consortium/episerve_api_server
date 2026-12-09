@@ -12,6 +12,8 @@ from app.config import settings
 
 
 CACHE_SECONDS = 30
+# the same time for browsers and proxies that read the public catalog lists
+CATALOG_CACHE_CONTROL = f"public, max-age={CACHE_SECONDS}"
 _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
 

@@ -57,7 +57,7 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
 | `409` | conflict, e.g. changing something that is no longer a draft, or that someone else changed |
 | `413` | request body larger than 4 MiB |
 | `422` | invalid input, or a change that the rules refuse; the reason is in `detail` |
-| `429` | too many failed logins |
+| `429` | too many failed logins, or too many requests from one address |
 | `502` | a backend (CKAN, lakeFS, DOIP, Prefect, the database) failed |
 
 `detail` in the answer says what went wrong.
@@ -65,9 +65,16 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
 ## Limits and headers
 
 - Request bodies are limited to 4 MiB (`413`), checked before the body is read. A pathogen or
-  scenario card larger than 16 MiB, or more than 500 records in one request, is refused with `422`.
+  scenario card larger than 3 MiB, or more than 500 records in one request, is refused with `422`.
 - The lists of models, datasets and model runs come from a catalog read that is cached for
-  30 seconds, so a new catalog entry can take that long to show up.
+  30 seconds, so a new catalog entry can take that long to show up. The answers carry
+  `Cache-Control: public, max-age=30`.
+- The data routes (`/datasets`, `/models`, `/model-runs`, `/benchmarks`, `/lineage`, the card routes,
+  `/schemas`, `/validate`) allow a client address 10 requests per second with a burst of 30; beyond
+  that the answer is `429` with `Retry-After`. The count is per server process.
+- Errors of a backend (CKAN, DOIP, lakeFS, Prefect) say only which one failed (`502`); the cause is in
+  the server log.
+- How to report a vulnerability: `/.well-known/security.txt`.
 - `HEAD` works like `GET` without a body. Responses carry `Strict-Transport-Security`,
   `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; the session cookie of the web
   UI is `Secure` (set `SESSION_COOKIE_SECURE=0` to run a local server over plain HTTP).

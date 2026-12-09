@@ -1,6 +1,8 @@
 """Single-page model-run submission and pre-flight review."""
 
 import json
+import logging
+
 import duckdb
 from nicegui import ui
 from app.clients import ckan as ckan_client
@@ -12,6 +14,8 @@ from app.sql_validation import validate_transformation_sql
 from app.ui.layout import header
 from app.ui.components.messages import error_label
 from app.ui.session import executor, require_login
+
+logger = logging.getLogger(__name__)
 
 
 def register_trigger_page():
@@ -334,7 +338,8 @@ def register_trigger_page():
                     result_label.set_text(f"Triggered: {result['prefect_flow_run_id']} ({result['status']})")
                     ui.notify("Model run triggered", type="positive", position="top")
                 except Exception as e:
-                    ui.notify(f"Prefect error: {e}", type="negative", position="top")
+                    logger.warning("Prefect error: %s", e)
+                    ui.notify("Prefect error", type="negative", position="top")
 
             confirm_btn.on("click", do_submit)
 

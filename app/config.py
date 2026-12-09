@@ -20,7 +20,6 @@ class Settings:
 
     # CKAN
     ckan_url: str = os.environ.get("CKAN_URL") or "https://data.episerve.zib.de"
-    ckan_api_token: str = os.environ.get("CKAN_API_TOKEN", "")
 
     # Prefect
     prefect_api_url: str = os.environ.get("PREFECT_API_URL", "")

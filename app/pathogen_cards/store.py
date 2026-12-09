@@ -21,8 +21,9 @@ from app.config import settings
 from app.pathogen_cards.edit import CARD_FILE, EditError
 
 _MAX_BYTES = 20 * 1024 * 1024
-# A card is refused above this size when it is stored, so that it stays below the limit it is read with.
-MAX_WRITE_BYTES = 16 * 1024 * 1024
+# A card is refused above this size when it is stored: it stays below the request body limit (a card is sent
+# whole with PUT) and far below the limit it is read with.
+MAX_WRITE_BYTES = 3 * 1024 * 1024      # below the 4 MiB request limit, so a card the API accepts can be stored
 
 
 def checked_card_bytes(card: dict, indent: int) -> bytes:

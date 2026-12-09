@@ -1,7 +1,9 @@
+import logging
 import json
 from episerve_specs import InvalidParameterSchema
 from fastapi import APIRouter, Depends, HTTPException, Response
 from app import users
+from app.clients.ckan import CATALOG_CACHE_CONTROL
 from app.auth import require_right
 from app.users import User
 from app.clients import ckan as ckan_client
@@ -10,6 +12,8 @@ from app.clients import doip as doip_client
 from app.model_snapshot import run_model_snapshot
 from app.model_config import config_problems, model_params
 from app.schemas import ModelRunRequest, ModelRunResponse, ModelRunStatus
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/model-runs", tags=["model-runs"])
 
@@ -46,7 +50,8 @@ def start_model_run(request: ModelRunRequest, user: User = Depends(require_right
             executed_by=users.pseudonym(user),
         )
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Prefect error: {e}")
+        logger.warning("Prefect error: %s", e)
+        raise HTTPException(status_code=502, detail="Prefect error")
 
     return ModelRunResponse(
         run_id=result["prefect_flow_run_id"],
@@ -56,11 +61,14 @@ def start_model_run(request: ModelRunRequest, user: User = Depends(require_right
 
 
 @router.get("", response_model=list[ModelRunStatus])
-def list_model_runs():
+def list_model_runs(response: Response):
     try:
-        return ckan_client.list_model_runs()
+        runs = ckan_client.list_model_runs()
+        response.headers["Cache-Control"] = CATALOG_CACHE_CONTROL
+        return runs
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+        logger.warning("CKAN error: %s", e)
+        raise HTTPException(status_code=502, detail="CKAN error")
 
 
 @router.get("/{run_id}", response_model=ModelRunStatus)
@@ -80,7 +88,8 @@ def get_model_run(run_id: str):
         runs = ckan_client.list_model_runs()
         run = next((r for r in runs if r["qid"].upper() == run_id.upper()), None)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+        logger.warning("CKAN error: %s", e)
+        raise HTTPException(status_code=502, detail="CKAN error")
     if run is None:
         raise HTTPException(status_code=404, detail=f"Model run '{run_id}' not found")
     try:

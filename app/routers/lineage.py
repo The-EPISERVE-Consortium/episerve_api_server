@@ -1,6 +1,7 @@
 """Upstream lineage of an object as OpenLineage events, built from the FDO records (see app/lineage.py)."""
 
 import json
+import logging
 import re
 
 from fastapi import APIRouter, HTTPException, Query
@@ -8,6 +9,8 @@ from fastapi.responses import Response
 
 from app import lineage
 from app.clients import doip as doip_client
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/lineage", tags=["lineage"])
 
@@ -51,7 +54,8 @@ def get_events(
     try:
         result = lineage.upstream(object, fetch, latest=latest, version=version)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"DOIP error: {e}")
+        logger.warning("DOIP error: %s", e)
+        raise HTTPException(status_code=502, detail="DOIP error")
     if result["kind"] is None:
         detail = f"no FDO for {object.upper()}" + (f" at version {version}" if version else "")
         raise HTTPException(status_code=404, detail=detail)

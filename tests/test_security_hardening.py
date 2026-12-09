@@ -199,3 +199,92 @@ def test_the_cache_expires_and_failures_are_not_cached(monkeypatch):
     clock["now"] += ckan.CACHE_SECONDS + 1
     ckan.list_models()
     assert len(calls) == 4
+
+
+# --- rate limit ------------------------------------------------------------------------------------------------------
+
+def _limited_app(rate=1.0, burst=3, clock=None):
+    small = FastAPI()
+    small.add_middleware(http_guards.RateLimitMiddleware, rate=rate, burst=burst, clock=clock or (lambda: 0.0))
+
+    @small.get("/datasets")
+    def datasets():
+        return []
+
+    @small.get("/health")
+    def health():
+        return {}
+
+    return TestClient(small)
+
+
+def test_a_client_over_the_burst_gets_429_with_retry_after_until_the_bucket_refills():
+    http_guards.reset_rate_limits()
+    now = {"t": 100.0}
+    api = _limited_app(clock=lambda: now["t"])
+    assert [api.get("/datasets").status_code for _ in range(3)] == [200, 200, 200]
+    refused = api.get("/datasets")
+    assert refused.status_code == 429 and int(refused.headers["retry-after"]) >= 1
+    now["t"] += 2.0                                   # two tokens back at 1 per second
+    assert api.get("/datasets").status_code == 200
+
+
+def test_clients_have_their_own_bucket_and_other_routes_are_not_limited():
+    http_guards.reset_rate_limits()
+    api = _limited_app()
+    for _ in range(3):
+        api.get("/datasets", headers={"x-forwarded-for": "1.1.1.1"})
+    assert api.get("/datasets", headers={"x-forwarded-for": "1.1.1.1"}).status_code == 429
+    assert api.get("/datasets", headers={"x-forwarded-for": "2.2.2.2"}).status_code == 200
+    assert all(api.get("/health", headers={"x-forwarded-for": "1.1.1.1"}).status_code == 200 for _ in range(10))
+
+
+def test_a_forged_forwarded_for_prefix_does_not_buy_a_new_bucket():
+    http_guards.reset_rate_limits()
+    api = _limited_app()
+    for i in range(3):
+        api.get("/datasets", headers={"x-forwarded-for": f"9.9.9.{i}, 203.0.113.9"})
+    assert api.get("/datasets", headers={"x-forwarded-for": "7.7.7.7, 203.0.113.9"}).status_code == 429
+
+
+# --- catalog Cache-Control, generic upstream errors, security.txt ------------------------------------------------------
+
+def test_catalog_lists_can_be_cached_by_browsers_for_the_cache_time(monkeypatch):
+    monkeypatch.setattr(ckan, "list_processed_datasets", lambda: [])
+    monkeypatch.setattr(ckan, "list_models", lambda: [])
+    monkeypatch.setattr(ckan, "list_model_runs", lambda: [])
+    for path in ("/datasets", "/models", "/model-runs"):
+        assert client.get(path).headers["cache-control"] == f"public, max-age={ckan.CACHE_SECONDS}"
+
+
+def test_a_failing_upstream_is_reported_without_its_address(monkeypatch):
+    def broken():
+        raise RuntimeError("HTTPConnectionPool(host='ckan.ckan.svc.cluster.local', port=5000)")
+
+    monkeypatch.setattr(ckan, "list_processed_datasets", broken)
+    response = client.get("/datasets")
+    assert response.status_code == 502 and response.json() == {"detail": "CKAN error"}
+
+
+def test_security_txt_names_a_contact_and_an_expiry():
+    response = client.get("/.well-known/security.txt")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain")
+    assert "Contact: mailto:conrad@zib.de" in response.text and "Expires: " in response.text
+
+
+# --- F11: stored SQL has a time limit ----------------------------------------------------------------------------------
+
+def test_a_costly_stored_query_is_interrupted():
+    import io
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from app.leaderboard import loaders
+    buffer = io.BytesIO()
+    pq.write_table(pa.table({"v": list(range(3000))}), buffer)
+    original = loaders.REPLAY_TIMEOUT_SECONDS
+    loaders.REPLAY_TIMEOUT_SECONDS = 0.3
+    try:
+        with pytest.raises(loaders.LoadError):
+            loaders._replay_input(buffer.getvalue(), "SELECT count(*) AS n FROM df a, df b, df c, df d")
+    finally:
+        loaders.REPLAY_TIMEOUT_SECONDS = original

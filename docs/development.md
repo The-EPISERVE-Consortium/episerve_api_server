@@ -10,7 +10,7 @@ cp .env.example .env        # fill in PREFECT_API_URL at minimum
 The server starts at <http://localhost:8000> (another port: `PORT=8009 ./run_local.sh`).
 `run_local.sh` reads `.env` for the settings that are not secret and, if `kubectl` is
 available, the lakeFS, CKAN and database credentials from the cluster. Without `kubectl`, set
-`LAKEFS_ACCESS_KEY`, `LAKEFS_SECRET_KEY`, `CKAN_API_TOKEN` and `BLACKBOARD_PASSWORD` yourself.
+`LAKEFS_ACCESS_KEY`, `LAKEFS_SECRET_KEY`, `BLACKBOARD_PASSWORD` yourself.
 All settings are listed in [Operations](operations.md#configuration).
 
 **Prefect**: set `PREFECT_API_URL` to either

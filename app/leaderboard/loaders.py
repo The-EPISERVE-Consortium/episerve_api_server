@@ -5,6 +5,7 @@ import json
 import re
 from datetime import date
 from io import BytesIO
+from threading import Timer
 from urllib.parse import parse_qs, urlsplit
 
 import duckdb
@@ -23,6 +24,7 @@ from app.leaderboard.service import Entry
 from app.sql_validation import validate_transformation_sql
 
 MAX_CONFIG_BYTES = 64 * 1024
+REPLAY_TIMEOUT_SECONDS = 15
 
 
 class LoadError(ValueError):
@@ -355,6 +357,12 @@ def _replay_input(data: bytes, sql: str | None) -> pd.DataFrame:
         }) as connection:
             connection.register("df", table)
             connection.execute("SET lock_configuration = true")
-            return connection.execute(sql).df()
+            timer = Timer(REPLAY_TIMEOUT_SECONDS, connection.interrupt)   # a costly query must not block the server
+            timer.daemon = True
+            timer.start()
+            try:
+                return connection.execute(sql).df()
+            finally:
+                timer.cancel()
     except Exception as exc:
         raise LoadError("The run's recorded input transformation could not be replayed.") from exc

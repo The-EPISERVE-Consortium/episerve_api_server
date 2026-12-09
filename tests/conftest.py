@@ -35,3 +35,11 @@ def _fresh_catalog_cache():
     ckan.clear_cache()
     yield
     ckan.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    from app import http_guards
+    http_guards.reset_rate_limits()
+    yield
+    http_guards.reset_rate_limits()
