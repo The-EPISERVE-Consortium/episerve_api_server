@@ -304,3 +304,50 @@ def document(qid: str, version: str | None = None) -> dict:
 def history(qid: str) -> list[dict]:
     """Who changed the publication, when and in which version, newest first."""
     return store.history(qid.upper())
+
+
+_DOI = re.compile(r"10\.[0-9]{4,9}/\S+")
+
+
+def qid_of(reference: str) -> str:
+    """The QID of a publication named by its QID or its DOI (also as a doi.org link).
+
+    Raises:
+        EditError: ``reference`` is neither a QID nor a DOI.
+    """
+    text = str(reference).strip()
+    if re.fullmatch(r"[Qq][0-9]+", text):
+        return text.upper()
+    text = re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)", "", text, flags=re.IGNORECASE)
+    if _DOI.fullmatch(text):
+        return publication_qid(NAME_PREFIX + doi_id(text))
+    raise EditError(f"'{reference}' is neither a QID nor a DOI.")
+
+
+def source_of(reference: str) -> dict:
+    """The ``source`` block of a pathogen card record for a publication in the catalog: doi, year and title.
+
+    Raises:
+        NotFound: The publication is not in the catalog; import it first (``publication import-doi``).
+    """
+    qid = qid_of(reference)
+    try:
+        stored = document(qid)
+    except NotFound:
+        raise NotFound(f"There is no publication '{reference}' ({qid}) in the catalog; add it first "
+                       f"(episerve publication import-doi <DOI>), or give the source by hand.") from None
+    publication = _dict(stored["record"].get("publication"))
+    source = {key: publication[key] for key in ("doi", "year", "title")
+              if publication.get(key) not in (None, "")}
+    if "doi" not in source and isinstance(publication.get("url"), str) and publication["url"]:
+        source["url"] = publication["url"]
+    if not source:
+        raise EditError(f"The publication {qid} has no DOI, URL, year or title to take a source from.")
+    return source
+
+
+def with_source(records, source: dict):
+    """The records with ``source`` set to a copy of ``source`` (a record that is not an object is left to the checks)."""
+    def one(record):
+        return {**record, "source": dict(source)} if isinstance(record, dict) else record
+    return [one(r) for r in records] if isinstance(records, list) else one(records)

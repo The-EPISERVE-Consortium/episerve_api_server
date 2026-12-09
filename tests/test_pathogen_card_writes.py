@@ -391,3 +391,71 @@ def test_supersede(lake):
                        headers=bearer(EDITOR)).status_code == 404
     assert client.post(f"/pathogen-cards/{qid}/records/ev-0001/supersede", json={"by": new_id},
                        headers=bearer(READER)).status_code == 403
+
+
+# ── evidence from a publication in the catalog ────────────────────────────────
+
+PAPER = {"doi": "10.1503/cmaj.091807", "year": 2009, "title": "Estimated epidemiologic parameters"}
+
+
+@pytest.fixture
+def papers(monkeypatch):
+    """The publications store with one paper, at the QID that follows from its DOI."""
+    from episerve_specs import publication_qid
+    from app.publications import actions as publication_actions
+    qid = publication_qid("publication-10-1503-cmaj-091807")
+    record = {"publication": {**PAPER, "authors": [{"name": "Tuite, A."}], "venue": "CMAJ"}}
+
+    def document(wanted, version=None):
+        if wanted.upper() != qid:
+            raise publication_actions.NotFound(f"There is no publication '{wanted}'.")
+        return {"qid": qid, "record": record}
+    monkeypatch.setattr(publication_actions, "document", document)
+    return qid
+
+
+def a_record(source=None):
+    record = {k: v for k, v in CONTENT["records"][0].items() if k not in ("id", "review")}
+    record["source"] = source or {"url": "https://example.org/by-hand"}
+    return record
+
+
+@pytest.mark.parametrize("reference", ["10.1503/cmaj.091807", "https://doi.org/10.1503/CMAJ.091807", "doi:10.1503/cmaj.091807", "QID"])
+def test_a_record_takes_its_source_from_a_publication(lake, papers, reference):
+    qid = create(lake)["qid"]
+    reference = papers if reference == "QID" else reference
+    response = client.post(f"/pathogen-cards/{qid}/records", params={"from_publication": reference},
+                           json=[a_record(), a_record({"doi": "10.9/other"})], headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    new = lake.card(qid)["records"][-2:]
+    assert [r["source"] for r in new] == [PAPER, PAPER]
+
+
+def test_a_publication_that_is_not_in_the_catalog_is_refused_with_a_hint(lake, papers):
+    qid = create(lake)["qid"]
+    before = len(lake.card(qid)["records"])
+    response = client.post(f"/pathogen-cards/{qid}/records", params={"from_publication": "10.1016/S0140-6736(20)30183-5"},
+                           json=a_record(), headers=bearer(EDITOR))
+    assert response.status_code == 404 and "import-doi" in response.json()["detail"]
+    assert len(lake.card(qid)["records"]) == before
+
+
+def test_something_that_is_neither_a_qid_nor_a_doi_is_refused(lake, papers):
+    qid = create(lake)["qid"]
+    response = client.post(f"/pathogen-cards/{qid}/records", params={"from_publication": "a paper"},
+                           json=a_record(), headers=bearer(EDITOR))
+    assert response.status_code == 422 and "neither a QID nor a DOI" in response.json()["detail"]
+
+
+def test_without_from_publication_the_source_is_kept(lake, papers):
+    qid = create(lake)["qid"]
+    client.post(f"/pathogen-cards/{qid}/records", json=a_record(), headers=bearer(EDITOR))
+    assert lake.card(qid)["records"][-1]["source"] == {"url": "https://example.org/by-hand"}
+
+
+def test_a_dry_run_with_a_publication_writes_nothing(lake, papers):
+    qid = create(lake)["qid"]
+    head = lake.head
+    response = client.post(f"/pathogen-cards/{qid}/records", params={"from_publication": papers, "dry_run": "true"},
+                           json=a_record(), headers=bearer(EDITOR))
+    assert response.status_code == 200 and lake.head == head

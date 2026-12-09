@@ -18,6 +18,7 @@ from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
 from app.pathogen_cards import actions, edit, model_parameters, store
+from app.publications import actions as publication_actions
 from app.schemas import (
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
     PathogenCardHistoryEntry, PathogenCardModelOverview, PathogenCardModelParameters, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
@@ -281,10 +282,17 @@ def remove_subtype(qid: str = _QID, subtype_id: str = Path(...), dry_run: bool =
 
 @router.post("/{qid}/records", response_model=PathogenCardChange)
 def add_records(qid: str = _QID, records: dict | list = Body(..., description="one record or a list of records"),
+                from_publication: str | None = Query(
+                    None, description="a publication in the catalog, by QID or DOI: its doi, year and title become the "
+                    "`source` of every record added (replacing any source in the request). The publication must exist."),
                 dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
     """Add records. The server gives them the next free ids and sets them to unchecked."""
-    return _run(lambda: actions.change(qid, user, lambda c, f: edit.add_records(c, records),
-                                       scope=[], dry_run=dry_run))
+    def operation(c, f):
+        wanted = records
+        if from_publication:
+            wanted = publication_actions.with_source(records, publication_actions.source_of(from_publication))
+        return edit.add_records(c, wanted)
+    return _run(lambda: actions.change(qid, user, operation, scope=[], dry_run=dry_run))
 
 
 @router.patch("/{qid}/records/{record_id}", response_model=PathogenCardChange)
