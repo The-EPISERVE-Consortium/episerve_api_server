@@ -1,11 +1,13 @@
 """A lock against guessing passwords: too many failed logins and the login waits.
 
-Failures are counted in memory (per server process, over a sliding window) under two keys: the IP address (at most
-20 failed logins per 15 minutes, whatever accounts they were for) and the email (at most 30, which stops guessing
-spread over many machines). A key at its limit blocks the login until its oldest failure leaves the window; a
-blocked login is refused before any password is checked. A successful login clears the counter of that email but not
-that of the IP, so a valid account cannot be used to keep the counter down. A restart of the server resets
-everything; a second replica would count separately.
+Failures are counted in memory (per server process, over a sliding window) under three keys: the IP address
+together with the email (at most 20 failed logins per 15 minutes, which stops guessing at one account from one
+machine without locking the other accounts behind the same address), the IP address alone (at most 100, whatever
+accounts they were for) and the email alone (at most 30, which stops guessing spread over many machines). A key
+at its limit blocks the login until its oldest failure leaves the window; a blocked login is refused before any
+password is checked, so a locked-out guess can never succeed. A successful login clears the counters of that
+email and of that IP-and-email pair, but not the one of the IP, so a valid account cannot be used to keep the
+counter down. A restart of the server resets everything; a second replica would count separately.
 """
 
 import logging
@@ -17,7 +19,8 @@ from app import users
 logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 15 * 60
-LIMIT_IP = 20
+LIMIT_PAIR = 20
+LIMIT_IP = 100
 LIMIT_EMAIL = 30
 MAX_KEYS = 10_000  # bounds the memory when someone invents many addresses or IPs
 
@@ -41,7 +44,7 @@ def client_ip(forwarded_for: str | None, peer: str | None) -> str:
 
 
 def _keys(email: str, ip: str) -> list[tuple[tuple, int]]:
-    return [(("ip", ip), LIMIT_IP), (("email", email), LIMIT_EMAIL)]
+    return [(("pair", ip, email), LIMIT_PAIR), (("ip", ip), LIMIT_IP), (("email", email), LIMIT_EMAIL)]
 
 
 def _recent(key: tuple, now: float) -> list[float]:
@@ -75,8 +78,9 @@ def record_failure(email: str, ip: str) -> None:
         del _failures[next(iter(_failures))]
 
 
-def record_success(email: str) -> None:
+def record_success(email: str, ip: str) -> None:
     _failures.pop(("email", email), None)
+    _failures.pop(("pair", ip, email), None)
 
 
 def authenticate(email: str, password: str, ip: str) -> users.User | None:
@@ -90,5 +94,5 @@ def authenticate(email: str, password: str, ip: str) -> users.User | None:
         logger.warning("login failed for %r from %s", email[:100], ip)
         record_failure(email, ip)
     else:
-        record_success(email)
+        record_success(email, ip)
     return user

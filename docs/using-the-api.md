@@ -67,7 +67,7 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
 - Request bodies are limited to 4 MiB (`413`), checked before the body is read. A pathogen or
   scenario card larger than 3 MiB, or more than 500 records in one request, is refused with `422`.
 - The lists of models, datasets and model runs come from a catalog read that is cached for
-  30 seconds, so a new catalog entry can take that long to show up. The answers carry
+  30 seconds, so a new catalog entry can take that long to show up. The finished answers are kept for the same time, and carry
   `Cache-Control: public, max-age=30`.
 - The data routes (`/datasets`, `/models`, `/model-runs`, `/benchmarks`, `/lineage`, the card routes,
   `/schemas`, `/validate`) allow a client address 10 requests per second with a burst of 30; beyond
@@ -76,5 +76,7 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
   the server log.
 - How to report a vulnerability: `/.well-known/security.txt`.
 - `HEAD` works like `GET` without a body. Responses carry `Strict-Transport-Security`,
-  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; the session cookie of the web
+  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and a
+  `Content-Security-Policy` with `base-uri`, `object-src` and `form-action` (no script rules: NiceGUI needs
+  inline scripts); the session cookie of the web
   UI is `Secure` (set `SESSION_COOKIE_SECURE=0` to run a local server over plain HTTP).

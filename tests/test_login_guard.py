@@ -25,16 +25,22 @@ def _fail(email="ada@example.org", ip="1.1.1.1", times=1):
         assert login_guard.authenticate(email, "wrong", ip) is None
 
 
-def test_twenty_failures_from_one_ip_lock_every_login_from_it_even_the_right_password(_people_and_clock):
-    _fail(times=12)
-    _fail(email="bob@example.org", times=8)  # the failures count together, whatever account they were for
+def test_twenty_failures_at_one_account_from_one_ip_lock_that_pair_even_for_the_right_password(_people_and_clock):
+    _fail(times=20)
     with pytest.raises(login_guard.Locked) as locked:
         login_guard.authenticate("ada@example.org", "right password", "1.1.1.1")
     assert locked.value.retry_after == 900
+    # the other accounts behind the same address and the same account elsewhere are not affected
+    assert login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1") == BOB
+    assert login_guard.authenticate("ada@example.org", "right password", "2.2.2.2") == ADA
+
+
+def test_a_hundred_failures_from_one_ip_lock_every_login_from_it(_people_and_clock):
+    for i in range(100):
+        _fail(email=f"guess{i}@example.org")          # many accounts: no pair or account limit is reached
     with pytest.raises(login_guard.Locked):
         login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1")
-    # another machine is not affected
-    assert login_guard.authenticate("ada@example.org", "right password", "2.2.2.2") == ADA
+    assert login_guard.authenticate("bob@example.org", "bobs password", "2.2.2.2") == BOB
 
 
 def test_the_lock_ends_when_the_failures_leave_the_window(_people_and_clock):
@@ -48,11 +54,19 @@ def test_the_lock_ends_when_the_failures_leave_the_window(_people_and_clock):
 
 
 def test_a_success_does_not_lower_the_count_of_the_ip(_people_and_clock):
-    _fail(times=19)
+    for i in range(99):
+        _fail(email=f"guess{i}@example.org")
     assert login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1") == BOB
-    _fail()  # the twentieth failure from this IP counts although a login succeeded in between
+    _fail(email="guess99@example.org")  # the hundredth failure from this IP counts although a login succeeded
     with pytest.raises(login_guard.Locked):
         login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1")
+
+
+def test_a_success_clears_the_pair_counter(_people_and_clock):
+    _fail(times=19)
+    assert login_guard.authenticate("ada@example.org", "right password", "1.1.1.1") == ADA
+    _fail(times=19)                                    # would be locked at 20 without the reset
+    assert login_guard.retry_after("ada@example.org", "1.1.1.1") == 0
 
 
 def test_a_success_clears_the_failures_counted_for_the_email(_people_and_clock):

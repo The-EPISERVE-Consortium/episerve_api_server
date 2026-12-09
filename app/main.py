@@ -17,9 +17,12 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Scripts of the EPISERVE website may read the API from the browser; no cookies, no Authorization header.
-app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"],
-                   allow_headers=["Content-Type"], allow_credentials=False, max_age=3600)
+# Scripts of the EPISERVE website (and local development servers) may call the API from the browser, tokens
+# included. The token travels in the Authorization header and is never sent by the browser on its own, and no
+# cookies are allowed, so this opens no CSRF path.
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
+                   allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+                   allow_headers=["Content-Type", "Authorization"], allow_credentials=False, max_age=3600)
 
 http_guards.install(app)
 

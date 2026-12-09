@@ -14,6 +14,9 @@ SECURITY_HEADERS = [
     (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"SAMEORIGIN"),
+    # only the directives NiceGUI's inline scripts and styles do not touch: no <base> or <object> injection,
+    # forms post to this site only
+    (b"content-security-policy", b"base-uri 'self'; object-src 'none'; form-action 'self'"),
     # the password reset link carries its token in the URL: other sites get the origin only
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
 ]

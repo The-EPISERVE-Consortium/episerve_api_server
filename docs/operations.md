@@ -10,7 +10,7 @@ secrets from the cluster.
 |---|---|---|
 | `PORT` | `8000` | |
 | `PUBLIC_URL` | `https://api.episerve.zib.de` | base of links in mails |
-| `CORS_ORIGINS` | `https://episerve.zib.de,http://localhost:1313,http://localhost:5173` | web pages whose scripts may read the API from the browser; only `GET` and JSON `POST`, no `Authorization` header, no cookies |
+| `CORS_ORIGINS` | `https://episerve.zib.de,http://localhost:1313,http://localhost:5173` | web pages whose scripts may call the API from the browser: `GET`, `POST`, `PATCH`, `PUT`, `DELETE`, with the token in the `Authorization` header; no cookies |
 | `LAKEFS_URL` | `https://lake-episerve.zib.de` | |
 | `LAKEFS_ACCESS_KEY`, `LAKEFS_SECRET_KEY` | — | secret `lakefs-credentials` |
 | `LAKEFS_RAW_REPO` | `data-raw` | |
@@ -94,7 +94,7 @@ returns `False`. To test it in the pod: `python -m app.mailer <to> <subject> <te
 ## Login lock
 
 `app/login_guard.py` limits failed logins (`/login` and `POST /auth/token`) per IP address and
-per account: 20 failures per 15 minutes from one IP address, 30 for one account. At the limit, further logins are refused for a while with `429` and `Retry-After`,
+per account: 20 failures per 15 minutes for one account from one IP address, 100 from one IP address in all, 30 for one account from anywhere. At the limit, further logins are refused for a while with `429` and `Retry-After`,
 before any password is checked; the login page shows a message.
 
 ## Database migrations

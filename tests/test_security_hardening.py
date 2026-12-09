@@ -288,3 +288,35 @@ def test_a_costly_stored_query_is_interrupted():
             loaders._replay_input(buffer.getvalue(), "SELECT count(*) AS n FROM df a, df b, df c, df d")
     finally:
         loaders.REPLAY_TIMEOUT_SECONDS = original
+
+
+# --- cached finished answers, CSP ---------------------------------------------------------------------------------------
+
+def test_the_finished_list_answer_is_built_once_per_cache_time_and_failures_are_not_kept(monkeypatch):
+    from app import http_cache
+    from app.schemas import ProcessedDataset
+    calls = []
+
+    def build():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("CKAN down")
+        return []
+
+    with pytest.raises(RuntimeError):
+        http_cache.cached_json("t", build, list[ProcessedDataset], 30)
+    assert http_cache.cached_json("t", build, list[ProcessedDataset], 30).body == b"[]"
+    http_cache.cached_json("t", build, list[ProcessedDataset], 30)
+    assert len(calls) == 2
+
+
+def test_a_cached_models_answer_keeps_the_shape_of_the_response_model(monkeypatch):
+    monkeypatch.setattr(ckan, "list_models", lambda: [])
+    first, second = client.get("/models"), client.get("/models")
+    assert first.json() == second.json() == [] and first.headers["content-type"] == "application/json"
+
+
+def test_responses_carry_the_csp_directives_that_do_not_touch_scripts_or_styles():
+    csp = client.get("/health").headers["content-security-policy"]
+    assert "base-uri 'self'" in csp and "object-src 'none'" in csp and "form-action 'self'" in csp
+    assert "script-src" not in csp and "default-src" not in csp

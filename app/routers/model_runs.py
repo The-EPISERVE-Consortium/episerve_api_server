@@ -3,7 +3,8 @@ import json
 from episerve_specs import InvalidParameterSchema
 from fastapi import APIRouter, Depends, HTTPException, Response
 from app import users
-from app.clients.ckan import CATALOG_CACHE_CONTROL
+from app.clients.ckan import CACHE_SECONDS, CATALOG_CACHE_CONTROL
+from app.http_cache import cached_json
 from app.auth import require_right
 from app.users import User
 from app.clients import ckan as ckan_client
@@ -61,11 +62,10 @@ def start_model_run(request: ModelRunRequest, user: User = Depends(require_right
 
 
 @router.get("", response_model=list[ModelRunStatus])
-def list_model_runs(response: Response):
+def list_model_runs():
     try:
-        runs = ckan_client.list_model_runs()
-        response.headers["Cache-Control"] = CATALOG_CACHE_CONTROL
-        return runs
+        return cached_json("model-runs", ckan_client.list_model_runs, list[ModelRunStatus], CACHE_SECONDS,
+                           {"Cache-Control": CATALOG_CACHE_CONTROL})
     except Exception as e:
         logger.warning("CKAN error: %s", e)
         raise HTTPException(status_code=502, detail="CKAN error")
