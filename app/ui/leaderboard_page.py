@@ -15,7 +15,7 @@ from app.leaderboard.loaders import LoadError
 from app.leaderboard.scoring import NotScorable
 from app.leaderboard.present import (
     LABELS, columns_text, comparison_rows, filter_entries, history_text, model_label,
-    params_text, summary, table_rows,
+    params_text, radar_data, summary, table_rows,
 )
 from app.ui.components.messages import error_label
 from app.ui.layout import header
@@ -30,6 +30,47 @@ _TOP_N = 3  # runs shown while "Show all runs" is off
 _PAGE_SIZES = (10, 25, 50, 0)  # Quasar uses zero for an unpaginated table
 _BEST_LABELS = {"mae": "Lowest MAE", "rmse": "Lowest RMSE", "coverage": "Closest to 80%", "interval_score": "Lowest interval score"}
 # Metric cells show formatted strings; sort on the raw numbers, missing values last when ascending.
+_RADAR_SIZES = {5: "Show top 5", 10: "Show top 10", 0: "Show all"}  # models in the radar chart; 0 = all
+_RADAR_COLORS = ("#1b8a5a", "#9b7a3c", "#a5708f", "#6f7a9b", "#c26a4a", "#3d8fa6", "#7d8c3c", "#8a5fb0", "#b0875f",
+                 "#5f9b8a")
+_RADAR_TOOLTIP = (
+    "(p) => { const raw = RAW[p.dataIndex], pct = NAMES.map((n, i) => `${n}: ${i === COVERAGE"
+    " ? (raw[i] * 100).toFixed(0) + '%' : raw[i].toFixed(2)}`); return `<b>${p.name}</b><br>${pct.join('<br>')}`; }"
+)
+
+
+def radar_options(data: dict) -> dict:
+    """ECharts options for the radar chart: the leading model as a filled line, the others dashed.
+
+    Args:
+        data: Output of ``radar_data`` with at least three axes.
+    """
+    import json
+
+    names = [LABELS[m] if m != "interval_score" else "Interval score" for m in data["axes"]]
+    series = []
+    for i, model in enumerate(data["models"]):
+        color = _RADAR_COLORS[i % len(_RADAR_COLORS)]
+        series.append({
+            "name": model["name"], "value": model["scores"],
+            "symbol": "circle" if i == 0 else "diamond", "symbolSize": 7,
+            "lineStyle": {"width": 3 if i == 0 else 2, "type": "solid" if i == 0 else "dashed", "color": color},
+            "itemStyle": {"color": color},
+            "areaStyle": {"color": color, "opacity": 0.12} if i == 0 else None,
+        })
+    series = [{k: v for k, v in s.items() if v is not None} for s in series]
+    coverage = data["axes"].index("coverage") if "coverage" in data["axes"] else -1
+    formatter = (_RADAR_TOOLTIP.replace("RAW", json.dumps([m["raw"] for m in data["models"]]))
+                 .replace("NAMES", json.dumps(names)).replace("COVERAGE", str(coverage)))
+    return {
+        "legend": {"data": [m["name"] for m in data["models"]], "top": 0, "type": "scroll"},
+        "tooltip": {"trigger": "item", ":formatter": formatter},
+        "radar": {"indicator": [{"name": n, "max": 1} for n in names], "radius": "62%", "center": ["50%", "56%"],
+                  "splitNumber": 4, "axisName": {"color": "#1f2933", "fontSize": 13}},
+        "series": [{"type": "radar", "data": series}],
+    }
+
+
 _RAW_SORT = (
     "(a, b, rowA, rowB) => { const x = rowA.raw.METRIC, y = rowB.raw.METRIC;"
     " if (x === null || x === undefined) return (y === null || y === undefined) ? 0 : 1;"
@@ -208,7 +249,7 @@ def register_leaderboard_page() -> None:
                 error_label("Benchmark not found.")
             return
         state = {"rank_by": _DEFAULT_RANK_BY, "all_runs": False, "rows_per_page": 25,
-                 "model": None, "min_days": 0, "text": ""}
+                 "model": None, "min_days": 0, "text": "", "radar_top": 5}
         tab = _FORMER_TABS.get(tab, tab)
         open_tab = tab if tab in dict(_TABS) else _DEFAULT_TAB
 
@@ -321,6 +362,40 @@ def register_leaderboard_page() -> None:
                 ))
                 table.on("rowClick", js_handler=_OPEN_RUN_JS.replace("BENCHMARK", str(selected)))
 
+            @ui.refreshable
+            def radar_view():
+                """Compare the best run of each model on all metrics in one radar chart, below the table."""
+                entries = filter_entries(board.entries, state["model"], state["min_days"], state["text"])
+                data = radar_data(entries, state["radar_top"] or None)
+                if not data["axes"]:
+                    return
+                with ui.column().classes("w-full gap-1 epi-leaderboard-radar"):
+                    with ui.row().classes("epi-leaderboard-heading"):
+                        with ui.column().classes("gap-0"):
+                            ui.label("Model comparison").classes("epi-benchmark-heading").props(
+                                "role=heading aria-level=2")
+                            ui.label("Best run of each model. Each axis is scaled across the models shown; "
+                                     "further out is better. Hover a polygon for the raw scores."
+                                     ).classes("epi-benchmark-note")
+                        ui.select(_RADAR_SIZES, value=state["radar_top"], on_change=set_radar_top).props(
+                            "outlined dense aria-label='Number of models in the radar chart'")
+                    ui.echart(radar_options(data)).classes("epi-leaderboard-radar-chart").props(
+                        "aria-label='Radar chart comparing the best run of each model on MAE, RMSE, coverage and "
+                        "interval score'")
+
+            def set_radar_top(e):
+                """Change how many models the radar chart shows.
+
+                Args:
+                    e: Value change carrying 5, 10 or 0 (all).
+                """
+                state["radar_top"] = e.value
+                radar_view.refresh()
+
+            def refresh_views():
+                board_table.refresh()
+                radar_view.refresh()
+
             def set_rank(e):
                 """Reload the runs using the selected ranking metric.
 
@@ -346,7 +421,7 @@ def register_leaderboard_page() -> None:
                     e: Value change carrying the model identifier.
                 """
                 state["model"] = e.value if e.value != _ALL_MODELS else None
-                board_table.refresh()
+                refresh_views()
 
             def set_min_days(e):
                 """Filter by the minimum number of calendar days of input history.
@@ -358,7 +433,7 @@ def register_leaderboard_page() -> None:
                     state["min_days"] = max(0, int(e.value or 0))
                 except (TypeError, ValueError):
                     state["min_days"] = 0
-                board_table.refresh()
+                refresh_views()
 
             def set_text(e):
                 """Search the model names, run identifiers, and parameters.
@@ -367,7 +442,7 @@ def register_leaderboard_page() -> None:
                     e: Value change carrying the search query.
                 """
                 state["text"] = e.value or ""
-                board_table.refresh()
+                refresh_views()
 
             with ui.row().classes("epi-leaderboard-filters"):
                 ui.select(LABELS, label="Rank by", value=state["rank_by"], on_change=set_rank).props("outlined dense")
@@ -382,6 +457,7 @@ def register_leaderboard_page() -> None:
                           on_change=set_min_days).props("outlined dense")
                 ui.switch("Show all runs", value=state["all_runs"], on_change=set_all)
             board_table()
+            radar_view()
 
         @ui.refreshable
         async def candidates_view():

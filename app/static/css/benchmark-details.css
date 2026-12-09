@@ -280,3 +280,6 @@
 @media (max-width: 600px) {
   .epi-run-forecast:has(.q-toggle__inner--truthy) .epi-run-chart { height: 380px; }
 }
+
+.epi-leaderboard-radar { margin-top: 24px; }
+.epi-leaderboard-radar-chart { width: 100%; max-width: 640px; height: 480px; margin: 0 auto; }

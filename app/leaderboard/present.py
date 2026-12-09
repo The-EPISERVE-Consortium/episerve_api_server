@@ -276,3 +276,37 @@ def summary(board: Leaderboard) -> str:
     if len(commits) > 1:
         text += f". Entries were scored against {len(commits)} different data versions."
     return text
+
+
+def radar_data(entries: list[Entry], limit: int | None = 5) -> dict:
+    """Scores for a radar chart: the best run of each model, one axis per metric.
+
+    Entries must already be ranked (best first). Every model keeps its first entry, and the first ``limit``
+    models are shown (all when ``limit`` is None). Each axis is scaled to 0-1 across the shown models, 1 being
+    the best (lowest value; for coverage, closest to 80%), so a larger area is better. A metric that any shown
+    model lacks gets no axis.
+
+    Returns:
+        ``{"axes": [metric, ...], "models": [{"name", "run_qid", "scores", "raw"}, ...]}``; ``scores`` and
+        ``raw`` follow the order of ``axes``. ``axes`` is empty when fewer than three metrics are comparable.
+    """
+    best, seen = [], set()
+    for entry in entries:
+        if entry.model_name not in seen:
+            seen.add(entry.model_name)
+            best.append(entry)
+    if limit is not None:
+        best = best[:limit]
+    axes = [m for m in METRICS if best and all(e.metrics.get(m) is not None for e in best)]
+    if len(axes) < 3:
+        return {"axes": [], "models": []}
+    scores = {}
+    for metric in axes:
+        distances = [_distance(metric, e.metrics[metric]) for e in best]
+        low, high = min(distances), max(distances)
+        scores[metric] = [1.0 if high == low else 1 - (d - low) / (high - low) for d in distances]
+    models = [{
+        "name": model_label(e.model_name), "run_qid": e.run_qid,
+        "scores": [round(scores[m][i], 4) for m in axes], "raw": [e.metrics[m] for m in axes],
+    } for i, e in enumerate(best)]
+    return {"axes": axes, "models": models}

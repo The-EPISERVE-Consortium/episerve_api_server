@@ -3,7 +3,7 @@
 from datetime import date
 
 from app.leaderboard.entries import Benchmark
-from app.leaderboard.present import filter_entries, point_rows, summary, table_rows
+from app.leaderboard.present import filter_entries, point_rows, radar_data, summary, table_rows
 from app.leaderboard.service import Entry, Leaderboard
 
 BENCH = Benchmark("Q1", "v", "datum", date(2022, 1, 1), date(2022, 12, 31))
@@ -120,3 +120,34 @@ def test_history_chart_aligns_forecasts_and_intervals_without_changing_values():
     assert series["q10 base"]["data"] == [None, None, 9.0, 19.0]
     assert series["q10–q90"]["data"] == [None, None, 4.0, 4.0]
     assert series["Model input"]["markLine"]["data"] == [{"xAxis": "2022-01-05"}]
+
+
+def _full(qid, name, mae, rmse, cov, iscore):
+    return _entry(qid, name, mae=mae, rmse=rmse, coverage=cov, interval_score=iscore)
+
+
+def test_radar_keeps_the_best_run_per_model_and_limits_the_models():
+    entries = [_full("Q1", "a", 1, 2, 0.8, 10), _full("Q2", "a", 5, 6, 0.5, 50), _full("Q3", "b", 2, 3, 0.7, 20),
+               _full("Q4", "c", 3, 4, 0.6, 30)]
+    data = radar_data(entries, limit=2)
+    assert [m["run_qid"] for m in data["models"]] == ["Q1", "Q3"]
+    assert radar_data(entries, limit=None)["models"][-1]["run_qid"] == "Q4"
+
+
+def test_radar_scales_each_axis_with_one_as_best_and_coverage_by_distance_to_80():
+    data = radar_data([_full("Q1", "a", 1, 2, 0.7, 10), _full("Q2", "b", 3, 6, 0.8, 30)])
+    assert data["axes"] == ["mae", "rmse", "coverage", "interval_score"]
+    assert data["models"][0]["scores"] == [1.0, 1.0, 0.0, 1.0]
+    assert data["models"][1]["scores"] == [0.0, 0.0, 1.0, 0.0]
+    assert data["models"][0]["raw"] == [1, 2, 0.7, 10]
+
+
+def test_radar_single_model_and_ties_score_one_everywhere():
+    assert radar_data([_full("Q1", "a", 1, 2, 0.8, 10)])["models"][0]["scores"] == [1.0] * 4
+
+
+def test_radar_drops_a_metric_any_shown_model_lacks_and_hides_below_three_axes():
+    three = radar_data([_full("Q1", "a", 1, 2, 0.8, 10), _full("Q2", "b", 2, 3, 0.7, None)])
+    assert three["axes"] == ["mae", "rmse", "coverage"]
+    assert radar_data([_entry("Q1", "a", mae=1.0), _entry("Q2", "b", mae=2.0)]) == {"axes": [], "models": []}
+    assert radar_data([]) == {"axes": [], "models": []}
