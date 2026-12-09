@@ -126,6 +126,8 @@ def _abstract_of(article) -> str | None:
         text = _text(section)
         if text:
             label = (section.get("Label") or "").strip()
+            if label.upper() == "UNLABELLED":       # PubMed's name for "no label"; the headings are in the text
+                label = ""
             parts.append(f"{label}: {text}" if label else text)
     return "\n\n".join(parts) or None
 

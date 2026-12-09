@@ -47,6 +47,12 @@ def test_the_sections_stay_paragraphs_of_their_own_and_the_doi_is_searched(monke
     assert "email" not in search[1] and search[1]["tool"] == "episerve-api-server"
 
 
+def test_the_unlabelled_label_of_pubmed_is_not_shown(monkeypatch):
+    monkeypatch.undo()
+    xml = article(sections=(("UNLABELLED", "Background Flu. Methods We counted."),))
+    assert doi.pubmed_abstract(DOI, get=fake(xml=xml)) == "Background Flu. Methods We counted."
+
+
 def test_an_unlabelled_abstract_is_one_text(monkeypatch):
     monkeypatch.undo()
     assert doi.pubmed_abstract(DOI, get=fake(xml=article(sections=((None, "Plain text."),)))) == "Plain text."
