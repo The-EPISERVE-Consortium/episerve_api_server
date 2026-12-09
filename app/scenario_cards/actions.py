@@ -30,6 +30,7 @@ from app.clients import prefect as prefect_client
 from app.config import settings
 from app.pathogen_cards import store as pathogen_store
 from app.pathogen_cards.edit import Conflict, EditError, NotFound, bump, now
+from app.qid import check_free
 from app.scenario_cards import store
 
 log = logging.getLogger(__name__)
@@ -323,6 +324,7 @@ def create(user, display_name: str, description: str, license_id: str, card: dic
         if any(f is not None for f in store.read_raw(qid, head)):
             raise Conflict(f"The scenario card {qid} (scenario-card-{_scenario_id(document)}) exists already; "
                            "change it instead.")
+        check_free(qid, "scenario-card")
         valid, issues = _validate(document, fdo)
         if not valid:
             raise Invalid(issues)

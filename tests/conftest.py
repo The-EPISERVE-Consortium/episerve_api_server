@@ -16,6 +16,13 @@ ADMIN = make_user()
 
 
 @pytest.fixture(autouse=True)
+def _no_catalog_for_qids(monkeypatch):
+    """No catalog entry has the QID of a new card or publication (tests/test_qid.py tests the check)."""
+    from app.clients import ckan
+    monkeypatch.setattr(ckan, "entry_kind", lambda qid: None)
+
+
+@pytest.fixture(autouse=True)
 def _known_users(monkeypatch):
     """Without a database: user 1 is an admin (the tests' AUTH headers belong to it)."""
     install_users(monkeypatch, ADMIN)

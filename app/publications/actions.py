@@ -32,6 +32,7 @@ from app.config import settings
 from app.pathogen_cards.edit import Conflict, EditError, NotFound, bump, now
 from app.publications import doi as doi_lookup
 from app.publications import store
+from app.qid import check_free
 
 log = logging.getLogger(__name__)
 
@@ -259,6 +260,7 @@ def create(user, publication: dict, keywords: list, license_id: str = "cc-zero",
         if any(f is not None for f in store.read_raw(qid, head)):
             raise Conflict(f"The publication {qid} ({NAME_PREFIX}{_publication_id(record)}) exists already; "
                            "change it instead.")
+        check_free(qid, "publication")
         valid, issues = _validate(record, fdo)
         if not valid:
             raise Invalid(issues)

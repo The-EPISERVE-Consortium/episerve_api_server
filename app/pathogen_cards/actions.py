@@ -25,6 +25,7 @@ from episerve_specs import validate
 from app.clients import prefect as prefect_client
 from app.config import settings
 from app.pathogen_cards import edit, store
+from app.qid import check_free
 from app.pathogen_cards.edit import Change, Conflict, EditError, NotFound
 
 log = logging.getLogger(__name__)
@@ -218,6 +219,7 @@ def create(user, name: str, display_name: str, description: str, license_id: str
         fdo_raw, card_raw = store.read_raw(qid, head)
         if fdo_raw is not None or card_raw is not None:
             raise Conflict(f"The card {qid} ({name}) exists already; change it instead.")
+        check_free(qid, "pathogen-card")
         valid, issues = _validate(document, fdo)
         if not valid:
             raise Invalid(issues)

@@ -327,6 +327,14 @@ def get_datastore_records(resource_id: str, page_size: int = 1000) -> list[dict]
         offset += page_size
 
 
+def entry_kind(qid: str) -> str | None:
+    """``dataset_type`` of the catalog entry with this QID, or None when there is none (or it has no type)."""
+    found = _get("package_search", {"q": f"extras_qid:{qid.upper()}", "rows": 1})["results"]
+    if not found:
+        return None
+    return {e.get("key"): e.get("value") for e in (found[0].get("extras") or [])}.get("dataset_type") or None
+
+
 def citing_entries(qid: str) -> list[dict]:
     """The catalog entries that cite a publication, from its ``cited_by`` extra: ``[{"qid", "title"}]``.
 
