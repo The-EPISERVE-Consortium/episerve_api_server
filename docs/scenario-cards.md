@@ -60,7 +60,7 @@ and subtype. Pinning a draft pathogen card is a warning.
 | Endpoint | What it does |
 |---|---|
 | `POST /scenario-cards` | create a card from `{display_name, description, license, card}` (licence default `cc-zero`) |
-| `GET /scenario-cards/{qid}/document?version=` | the card and its record as stored, by default at the newest commit, for editing |
+| `GET /scenario-cards/{qid}/document?version=` | the card and its record as stored, by default at the newest commit, for editing; a restricted card answers `403` unless the user has the `scenario-cards` right |
 | `PUT /scenario-cards/{qid}/document?base=` | replace the card by an edited copy (`base`: the version it was downloaded at) |
 | `PATCH /scenario-cards/{qid}` | change `display_name`, `description` or `license` of the catalog entry |
 | `POST /scenario-cards/{qid}/publish` | release the card for use |

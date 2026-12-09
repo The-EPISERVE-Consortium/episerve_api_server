@@ -39,7 +39,7 @@ Each user has rights, one per feature:
 | Right | Allows |
 |---|---|
 | `runs` | starting model runs (`POST /model-runs`, the run pages) |
-| `benchmarks` | drafts and every change of benchmarks and leaderboard entries |
+| `benchmarks` | drafts and changes of benchmarks; changing or retiring one is for its creator or an admin, and adding or removing leaderboard entries for admins |
 | `pathogen-cards` | creating and changing pathogen cards, and their history |
 | `scenario-cards` | creating, changing and publishing scenario cards, and their history |
 | `blackboard` | the AI blackboard page |
@@ -52,12 +52,22 @@ The [API reference](api-reference.md) shows which right each endpoint needs.
 | Code | Meaning |
 |---|---|
 | `401` | no token, or it is invalid or expired |
-| `403` | the user lacks the right |
+| `403` | the user lacks the right, or is not the creator of the benchmark they change |
 | `404` | unknown object, or a draft read without a token |
 | `409` | conflict, e.g. changing something that is no longer a draft, or that someone else changed |
-| `413` | request body too large |
+| `413` | request body larger than 4 MiB |
 | `422` | invalid input, or a change that the rules refuse; the reason is in `detail` |
 | `429` | too many failed logins |
 | `502` | a backend (CKAN, lakeFS, DOIP, Prefect, the database) failed |
 
 `detail` in the answer says what went wrong.
+
+## Limits and headers
+
+- Request bodies are limited to 4 MiB (`413`), checked before the body is read. A pathogen or
+  scenario card larger than 16 MiB, or more than 500 records in one request, is refused with `422`.
+- The lists of models, datasets and model runs come from a catalog read that is cached for
+  30 seconds, so a new catalog entry can take that long to show up.
+- `HEAD` works like `GET` without a body. Responses carry `Strict-Transport-Security`,
+  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`; the session cookie of the web
+  UI is `Secure` (set `SESSION_COOKIE_SECURE=0` to run a local server over plain HTTP).

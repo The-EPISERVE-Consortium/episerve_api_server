@@ -45,10 +45,13 @@ covariate between two steps are combined into the later one (`aggregation`: `mea
     its creator (`created_by`, the user's id; **Copy as draft** makes the copier the creator) and
     **only the creator can finalize it** (`403` otherwise). A draft made before creators were kept
     can be finalized by an admin. The benchmark shows the creator's display name, never the email.
+    Changing a draft (`PATCH`) and retiring a benchmark are likewise for **its creator or an admin**
+    (`403` otherwise).
 - A **final** benchmark cannot change. **Copy as draft** creates a new draft with the same
   definition; that is the way to change one. An admin can always edit the description
   (`PUT /benchmarks/{id}/description`).
-- **Retire** hides a benchmark from the lists; its leaderboard stays readable.
+- **Retire** hides a benchmark from the lists; its leaderboard stays readable. Only the creator or an
+  admin can retire one.
 
 ## The generated data files
 
@@ -98,6 +101,7 @@ An **entry** is a model run added to a benchmark. The run is checked and scored 
 metrics (MAE, RMSE, 80% coverage, 80% interval score), parameters, history window and per-date
 points are stored in the MariaDB database `benchmarks`, and reading a leaderboard only queries
 that database. Removing an entry hides it (soft delete); adding the run again recomputes it.
+**Adding and removing entries is for admins only.**
 
 A run can be added only if:
 
@@ -125,16 +129,16 @@ and `<target>_q90` columns; they are shown only when every scored date has both.
 | `GET /benchmarks/drafts` | `benchmarks` | 200 | Draft benchmarks |
 | `GET /benchmarks/{id}` | open (draft: `benchmarks`) | 200 | One benchmark in any state; drafts, also retired ones, are hidden from anonymous readers (`404`) |
 | `POST /benchmarks` | `benchmarks` | 201 | Create a draft |
-| `PATCH /benchmarks/{id}` | `benchmarks` | 200 | Change fields of a draft (only the fields sent; `null` clears an optional one) |
+| `PATCH /benchmarks/{id}` | `benchmarks`, the draft's creator or an admin | 200 | Change fields of a draft (only the fields sent; `null` clears an optional one) |
 | `POST /benchmarks/{id}/check` | `benchmarks` | 200 | Check a draft against the current data; stores nothing |
 | `POST /benchmarks/{id}/finalize` | `benchmarks`, the draft's creator | 200 | Pin the current lakeFS commit and make the draft final |
 | `POST /benchmarks/{id}/copy` | `benchmarks` | 201 | Copy a benchmark as a new draft |
-| `POST /benchmarks/{id}/retire` | `benchmarks` | 204 | Retire a benchmark |
+| `POST /benchmarks/{id}/retire` | `benchmarks`, the creator or an admin | 204 | Retire a benchmark |
 | `PUT /benchmarks/{id}/description` | `admin` | 200 | Change the description in any state |
 | `GET /benchmarks/{id}/run-spec` | open | 200 | Generated input file (DOIP URL with `?version=`), empty SQL, column names, file name and `prediction_length`/`prediction_offset` of a final benchmark |
 | `GET /benchmarks/{id}/leaderboard?rank_by=&all_runs=` | open | 200 | Stored ranking. `rank_by`: `mae`, `rmse`, `coverage`, `interval_score` (default); `all_runs=false` (default) shows each model's best entry |
-| `POST /benchmarks/{id}/entries` | `benchmarks` | 201 | Score and add a run (`{"run_qid": ...}`) |
-| `DELETE /benchmarks/{id}/entries/{entry_id}` | `benchmarks` | 204 | Remove an entry |
+| `POST /benchmarks/{id}/entries` | `admin` | 201 | Score and add a run (`{"run_qid": ...}`) |
+| `DELETE /benchmarks/{id}/entries/{entry_id}` | `admin` | 204 | Remove an entry |
 
 Errors:
 

@@ -95,7 +95,7 @@ returns `False`. To test it in the pod: `python -m app.mailer <to> <subject> <te
 ## Login lock
 
 `app/login_guard.py` limits failed logins (`/login` and `POST /auth/token`) per IP address and
-per account. At the limit, further logins are refused for a while with `429` and `Retry-After`,
+per account: 20 failures per 15 minutes from one IP address, 30 for one account. At the limit, further logins are refused for a while with `429` and `Retry-After`,
 before any password is checked; the login page shows a message.
 
 ## Database migrations

@@ -28,9 +28,9 @@ sync flow `sync-ckan-with-lakefs-pathogen-cards` copies the cards into CKAN (gro
 | `GET /pathogen-cards/{qid}/evidence` | its records in use, with filters `parameter`, `category`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded` (also excluded and superseded records), `version`; and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/model-parameters?version=` | which models the card can feed: each formalism, its inputs and, per subtype, which are ready (see below) |
 | `GET /pathogen-cards/{qid}/model-parameters/{formalism}?subtype=&version=` | the inputs of a formalism from the card, per subtype |
-| `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing |
+| `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing. A restricted card (`accessRights = restricted`) answers `403` unless the user has the `pathogen-cards` right, at every version |
 
-These need no login. `age` selects records of an age group (`context.age_min`..`age_max`) that
+These need no login (a restricted card is closed to anonymous readers). `age` selects records of an age group (`context.age_min`..`age_max`) that
 contains it. `age_max` is inclusive in whole years: the group 0–4 contains 4.5.
 
 `category` is one of `transmission`, `infection_course`, `clinical_course` and `severity`. The
