@@ -1,8 +1,11 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from nicegui import ui
 from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards, scenario_cards
+from app import http_guards
 from app.config import settings
 from app.secrets import require_secret
 from app.ui.footer import FOOTER_CSS, footer_html
@@ -17,6 +20,8 @@ app = FastAPI(
 # Scripts of the EPISERVE website may read the API from the browser; no cookies, no Authorization header.
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"],
                    allow_headers=["Content-Type"], allow_credentials=False, max_age=3600)
+
+http_guards.install(app)
 
 app.include_router(auth.router)
 app.include_router(datasets.router)
@@ -174,4 +179,6 @@ ui.run_with(
     favicon="🔬",
     dark=False,
     storage_secret=require_secret("SESSION_SECRET", dev_default="episerve-dev-secret-change-me"),
+    # the session cookie only travels over HTTPS; SESSION_COOKIE_SECURE=0 for a local server over plain HTTP
+    session_middleware_kwargs={"https_only": os.environ.get("SESSION_COOKIE_SECURE", "1") != "0"},
 )

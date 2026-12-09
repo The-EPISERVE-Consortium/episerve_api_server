@@ -15,7 +15,9 @@ import lakefs
 
 from app.clients import lakefs as lakefs_client
 from app.config import settings
-from app.pathogen_cards.store import Pending, _read, dump_card, dump_fdo, indent_of  # noqa: F401 (re-exported)
+from app.pathogen_cards.store import (  # noqa: F401 (re-exported)
+    Pending, _read, checked_card_bytes, dump_card, dump_fdo, indent_of,
+)
 
 CARD_FILE = "scenario-card.json"
 
@@ -49,13 +51,14 @@ def write(qid: str, card: dict, fdo: dict, message: str, metadata: dict[str, str
     is undone, so that no later commit picks it up.
     """
     fdo_path, card_path = paths(qid)
+    card_data = checked_card_bytes(card, indent)
     branch = _repo().branch(settings.lakefs_branch)
     pending = [c.path for c in branch.uncommitted(max_amount=5)]
     if pending:
         raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
                       "first, or they would be committed with this change.")
     try:
-        branch.object(card_path).upload(data=dump_card(card, indent), mode="wb", pre_sign=False)
+        branch.object(card_path).upload(data=card_data, mode="wb", pre_sign=False)
         branch.object(fdo_path).upload(data=dump_fdo(fdo), mode="wb", pre_sign=False)
         return branch.commit(message=message, metadata=metadata).id
     except Exception:

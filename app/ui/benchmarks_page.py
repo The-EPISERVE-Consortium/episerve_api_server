@@ -285,7 +285,8 @@ def _designer_dialog(existing: dict | None, on_done) -> None:
                     user = _current_user()
                     state["id"] = await run.io_bound(lambda: bactions.create_draft(**values, created_by=user.id))
                 else:
-                    await run.io_bound(lambda: bactions.update_draft(state["id"], **values))
+                    user = _current_user()
+                    await run.io_bound(lambda: bactions.update_draft(state["id"], by=user, **values))
             except Exception as exc:
                 fail(exc, "save the draft")
                 return False
@@ -410,8 +411,9 @@ def _retire_dialog(benchmark: dict, on_done, *, draft: bool = False) -> None:
                 ui.notify(_LOGIN_EXPIRED, type="warning")
                 return
             try:
-                await run.io_bound(lambda: bactions.retire(benchmark["id"]))
-            except bactions.NotFound as exc:
+                user = _current_user()
+                await run.io_bound(lambda: bactions.retire(benchmark["id"], by=user))
+            except (bactions.NotFound, bactions.Forbidden) as exc:
                 error.set_text(str(exc))
                 return
             except Exception:

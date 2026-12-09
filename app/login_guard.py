@@ -1,7 +1,7 @@
 """A lock against guessing passwords: too many failed logins and the login waits.
 
 Failures are counted in memory (per server process, over a sliding window) under two keys: the IP address (at most
-5 failed logins per 15 minutes, whatever accounts they were for) and the email (at most 30, which stops guessing
+20 failed logins per 15 minutes, whatever accounts they were for) and the email (at most 30, which stops guessing
 spread over many machines). A key at its limit blocks the login until its oldest failure leaves the window; a
 blocked login is refused before any password is checked. A successful login clears the counter of that email but not
 that of the IP, so a valid account cannot be used to keep the counter down. A restart of the server resets
@@ -17,7 +17,7 @@ from app import users
 logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 15 * 60
-LIMIT_IP = 5
+LIMIT_IP = 20
 LIMIT_EMAIL = 30
 MAX_KEYS = 10_000  # bounds the memory when someone invents many addresses or IPs
 

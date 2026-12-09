@@ -36,6 +36,9 @@ _ID = re.compile(r"^ev-(\d+)$")
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 
+MAX_RECORDS_PER_REQUEST = 500
+
+
 class EditError(ValueError):
     """The change cannot be applied (HTTP 422)."""
 
@@ -149,6 +152,8 @@ def add_records(document: dict, new_records) -> Change:
     items = new_records if isinstance(new_records, list) else [new_records]
     if not items:
         raise EditError("No records to add.")
+    if len(items) > MAX_RECORDS_PER_REQUEST:
+        raise EditError(f"At most {MAX_RECORDS_PER_REQUEST} records can be added in one request.")
     if not isinstance(document.get("records"), list):
         document["records"] = []
     ids = []

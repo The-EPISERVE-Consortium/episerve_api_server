@@ -207,7 +207,7 @@ def test_designer_rejects_bad_dates_without_calling_the_action(monkeypatch):
 
 
 def test_check_shows_problems_warnings_and_the_generated_sql(monkeypatch):
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
     reports = [_report(ok=False, problems=["column v is missing"], warnings=["uneven dates"]),
                _report()]
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: reports.pop(0))
@@ -235,7 +235,7 @@ def test_check_shows_problems_warnings_and_the_generated_sql(monkeypatch):
 
 def test_finalize_is_disabled_until_a_successful_check_and_confirms_with_the_commit(monkeypatch):
     done = []
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: _report())
     monkeypatch.setattr(benchmarks_page.bactions, "finalize", lambda i, expected_commit=None, by=None: done.append((i, expected_commit)))
     navigated = []
@@ -268,10 +268,10 @@ def test_finalize_is_disabled_until_a_successful_check_and_confirms_with_the_com
 def test_finalize_and_retire_and_copy_call_the_actions_and_recheck_the_login(monkeypatch):
     calls = []
     after_expiry = []
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: _report())
     monkeypatch.setattr(benchmarks_page.bactions, "finalize", lambda i, expected_commit=None, by=None: calls.append(("finalize", i)))
-    monkeypatch.setattr(benchmarks_page.bactions, "retire", lambda i: calls.append(("retire", i)))
+    monkeypatch.setattr(benchmarks_page.bactions, "retire", lambda i, by: calls.append(("retire", i)))
     monkeypatch.setattr(benchmarks_page.bactions, "copy_as_draft", lambda i, created_by=None: calls.append(("copy", i, created_by)) or 11)
     notes = _notes(monkeypatch)
     monkeypatch.setattr(benchmarks_page.ui.navigate, "to", lambda url: None)
@@ -279,7 +279,7 @@ def test_finalize_and_retire_and_copy_call_the_actions_and_recheck_the_login(mon
 
     def expire():
         monkeypatch.setattr(benchmarks_page, "_is_logged_in", lambda: False)
-        monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: after_expiry.append("update"))
+        monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: after_expiry.append("update"))
         monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: after_expiry.append("check"))
         monkeypatch.setattr(benchmarks_page.bactions, "create_draft", lambda **kw: after_expiry.append("create"))
 
@@ -319,7 +319,7 @@ def test_finalize_and_retire_and_copy_call_the_actions_and_recheck_the_login(mon
 
 
 def test_domain_errors_show_their_message_and_unexpected_ones_are_generic_and_logged(monkeypatch, caplog):
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: (_ for _ in ()).throw(NotFound("gone")))
 
     def boom(i):
@@ -367,7 +367,7 @@ def _io_hook(monkeypatch, hook):
 
 
 def test_an_edit_during_a_pending_check_keeps_finalize_disabled(monkeypatch):
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: _report())
 
     async def scenario(out, client, find, drain):
@@ -394,7 +394,7 @@ def test_an_edit_during_a_pending_check_keeps_finalize_disabled(monkeypatch):
 
 def test_a_draft_can_be_retired_after_a_confirmation_and_the_login_is_rechecked(monkeypatch):
     calls = []
-    monkeypatch.setattr(benchmarks_page.bactions, "retire", lambda i: calls.append(i))
+    monkeypatch.setattr(benchmarks_page.bactions, "retire", lambda i, by: calls.append(i))
     monkeypatch.setattr(benchmarks_page.ui.navigate, "reload", lambda: None)
     notes = _notes(monkeypatch)
 
@@ -536,7 +536,7 @@ def test_the_check_lists_the_columns_of_the_generated_input(monkeypatch):
     report = _report()
     report.columns, report.missing, report.input_rows = ["datum", "v", "wetter__temp"], {"wetter__temp": 0.25}, 120
     monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: report)
-    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
 
     async def scenario(out, client, find, drain):
         _datasets(monkeypatch)

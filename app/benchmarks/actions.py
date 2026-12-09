@@ -110,10 +110,24 @@ def create_draft(
     return store.create_draft(name.strip(), description, benchmark, created_by)
 
 
-def update_draft(benchmark_id: int, **fields) -> None:
-    """Change fields of a draft (only the given ones; ``None`` clears an optional field).
+def may_change(row: dict, user: User) -> bool:
+    """Only the creator or an admin changes or retires a benchmark; one without a recorded creator (made before
+    creators were kept) only an admin."""
+    creator = row.get("created_by")
+    return user.can("admin") or (creator is not None and user.id == creator)
+
+
+def _require_owner(row: dict, user: User) -> None:
+    if not may_change(row, user):
+        raise Forbidden("Only the creator of this benchmark or an admin can change it.")
+
+
+def update_draft(benchmark_id: int, *, by: User, **fields) -> None:
+    """Change fields of a draft (only the given ones; ``None`` clears an optional field); only its creator
+    (``by``) or an admin may do this.
 
     Raises:
+        Forbidden: ``by`` is neither the creator of the draft nor an admin.
         NotFound: Unknown benchmark or dataset.
         NotDraft: The benchmark is final or retired.
         DefinitionError: The merged definition is invalid.
@@ -122,6 +136,7 @@ def update_draft(benchmark_id: int, **fields) -> None:
     if unknown:
         raise DefinitionError(f"Unknown field(s): {', '.join(sorted(unknown))}.")
     row = _draft_row(benchmark_id)
+    _require_owner(row, by)
     current = store.benchmark_from_row(row)
     name = fields.get("name", row["name"])
     description = fields.get("description", row["description"])
@@ -449,13 +464,14 @@ def set_description(benchmark_id: int, description: str | None) -> None:
     store.set_description(benchmark_id, (description or "").strip() or None)
 
 
-def retire(benchmark_id: int) -> None:
-    """Hide a benchmark from the lists.
+def retire(benchmark_id: int, *, by: User) -> None:
+    """Hide a benchmark from the lists; only its creator (``by``) or an admin may do this.
 
     Raises:
+        Forbidden: ``by`` is neither the creator nor an admin.
         NotFound: Unknown or already retired.
     """
-    _row(benchmark_id)
+    _require_owner(_row(benchmark_id), by)
     if not store.retire(benchmark_id):
         raise NotFound(f"Benchmark {benchmark_id} is already retired")
 

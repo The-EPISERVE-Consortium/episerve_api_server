@@ -87,7 +87,8 @@ _RAW_SORT = (
 
 
 def _is_logged_in() -> bool:
-    return session.can("benchmarks")
+    """Whether the user may add runs to a leaderboard: admins only."""
+    return session.can("admin")
 
 
 _TABS = [("overview", "Overview"), ("data", "Data"), ("leaderboard", "Leaderboard")]
@@ -341,7 +342,7 @@ def register_leaderboard_page() -> None:
                 """Filter the ranked runs and render the visible comparison rows."""
                 if not board.entries:
                     ui.label("No runs on this leaderboard yet." + (
-                        " Add one from the candidates below." if logged_in else " Log in to add runs."
+                        " Add one from the candidates below." if logged_in else " Only admins can add runs."
                     )).classes("epi-benchmark-body")
                     return
                 entries = filter_entries(board.entries, state["model"], state["min_days"], state["text"])

@@ -19,7 +19,7 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
-from app.auth import require_right
+from app.auth import optional_user, require_right
 from app.pathogen_cards import edit
 from app.scenario_cards import actions, store
 from app.schemas import (
@@ -46,6 +46,18 @@ def _catalog() -> list[dict]:
         return ckan_client.list_scenario_cards()
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+
+
+def _require_open(qid: str, fdo: dict, user: User | None) -> None:
+    """403 for a restricted card unless the user may write scenario cards; this guards the stored document, which is
+    read at any version, so the card's current catalog entry counts as well as the record it was read from."""
+    if user is not None and user.can("scenario-cards"):
+        return
+    profile = fdo.get("profile") if isinstance(fdo, dict) else None
+    restricted = isinstance(profile, dict) and profile.get("accessRights") == "restricted"
+    entry = next((c for c in _catalog() if c["qid"].upper() == qid.upper()), None)
+    if restricted or (entry is not None and entry["access"] == "restricted"):
+        raise HTTPException(status_code=403, detail="access to this scenario card is restricted")
 
 
 def _status(document: dict) -> str:
@@ -207,10 +219,13 @@ def update_scenario_card(qid: str = _QID, fields: dict = Body(..., examples=[{"d
 
 @router.get("/{qid}/document", response_model=PathogenCardStored)
 def get_scenario_document(qid: str = _QID, version: str | None = Query(
-        None, pattern="^[0-9a-f]{64}$", description="lakeFS commit (default: the newest)")):
+        None, pattern="^[0-9a-f]{64}$", description="lakeFS commit (default: the newest)"),
+        user: User | None = Depends(optional_user)):
     """The card and its metadata record as stored, by default at the newest version (which the catalog may
     not show yet). Use it to edit a card: change the card, then PUT it with ``base`` = ``version``."""
-    return _run(lambda: actions.document(qid, version))
+    document = _run(lambda: actions.document(qid, version))
+    _require_open(qid, document["fdo"], user)
+    return document
 
 
 @router.put("/{qid}/document", response_model=ScenarioCardChange)

@@ -29,8 +29,8 @@ async def read_json_body(request: Request):
             raise HTTPException(status_code=413, detail=f"Body larger than {max_bytes} bytes")
     try:
         return json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        raise HTTPException(status_code=400, detail=f"Body is not JSON: {e}")
+    except (ValueError, RecursionError) as e:   # JSONDecodeError and UnicodeDecodeError are ValueErrors; so is a number over 4300 digits
+        raise HTTPException(status_code=400, detail=f"Body is not usable JSON: {type(e).__name__}")
 
 
 @router.get("/schemas", response_model=dict[str, SpecInfo])

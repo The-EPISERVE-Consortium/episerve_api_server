@@ -167,10 +167,10 @@ def test_run_spec_is_public_for_final_benchmarks(monkeypatch):
 def test_create_patch_check_finalize_copy_and_retire(monkeypatch):
     calls = []
     monkeypatch.setattr(router.bactions, "create_draft", lambda **kw: calls.append(("create", kw)) or 4)
-    monkeypatch.setattr(router.bactions, "update_draft", lambda bid, **kw: calls.append(("patch", bid, kw)))
+    monkeypatch.setattr(router.bactions, "update_draft", lambda bid, by, **kw: calls.append(("patch", bid, kw)))
     monkeypatch.setattr(router.bactions, "finalize", lambda bid, by: calls.append(("finalize", bid, by.id)))
     monkeypatch.setattr(router.bactions, "copy_as_draft", lambda bid, created_by: calls.append(("copy", bid, created_by)) or 5)
-    monkeypatch.setattr(router.bactions, "retire", lambda bid: calls.append(("retire", bid)))
+    monkeypatch.setattr(router.bactions, "retire", lambda bid, by: calls.append(("retire", bid)))
     monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: DRAFT)
     monkeypatch.setattr(router.bactions, "check", lambda bid: _report())
     created = client.post("/benchmarks", json={**BODY, "description": "d", "history_end": "2026-03-25"}, headers=AUTH)
@@ -228,7 +228,7 @@ def test_a_draft_can_be_created_with_a_list_of_filters_and_the_answer_lists_them
 
 def test_patch_accepts_the_older_filter_pair_and_the_new_list(monkeypatch):
     calls = []
-    monkeypatch.setattr(router.bactions, "update_draft", lambda bid, **kw: calls.append(kw))
+    monkeypatch.setattr(router.bactions, "update_draft", lambda bid, by, **kw: calls.append(kw))
     monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: DRAFT)
     client.patch("/benchmarks/4", json={"filter_column": "typ", "filter_value": "a"}, headers=AUTH)
     client.patch("/benchmarks/4", json={"filter_column": None, "filter_value": None}, headers=AUTH)

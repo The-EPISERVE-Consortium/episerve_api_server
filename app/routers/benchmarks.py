@@ -177,11 +177,11 @@ def create_benchmark(request: BenchmarkCreate, user: User = Depends(require_righ
         raise _http(e)
 
 
-@router.patch("/{benchmark_id}", response_model=BenchmarkOut, dependencies=[Depends(require_right("benchmarks"))])
-def update_benchmark(benchmark_id: int, request: BenchmarkPatch):
-    """Change fields of a draft (only the fields sent; null clears an optional field)."""
+@router.patch("/{benchmark_id}", response_model=BenchmarkOut)
+def update_benchmark(benchmark_id: int, request: BenchmarkPatch, user: User = Depends(require_right("benchmarks"))):
+    """Change fields of a draft (only the fields sent; null clears an optional field); only its creator or an admin."""
     try:
-        bactions.update_draft(benchmark_id, **_patch_fields(request))
+        bactions.update_draft(benchmark_id, by=user, **_patch_fields(request))
         return _benchmark_out(bactions.get(benchmark_id, include_draft=True))
     except Exception as e:
         raise _http(e)
@@ -233,18 +233,18 @@ def copy_benchmark(benchmark_id: int, user: User = Depends(require_right("benchm
 
 
 @router.post("/{benchmark_id}/entries", response_model=EntryCreated, status_code=201,
-             dependencies=[Depends(require_right("benchmarks"))])
+             dependencies=[Depends(require_right("admin"))])
 def add_entry(benchmark_id: int, request: EntryCreate):
-    """Score a model run against the benchmark and store the result."""
+    """Score a model run against the benchmark and store the result (admins only)."""
     try:
         return EntryCreated(entry_id=lactions.add_run(benchmark_id, request.run_qid))
     except Exception as e:
         raise _http(e)
 
 
-@router.delete("/{benchmark_id}/entries/{entry_id}", status_code=204, dependencies=[Depends(require_right("benchmarks"))])
+@router.delete("/{benchmark_id}/entries/{entry_id}", status_code=204, dependencies=[Depends(require_right("admin"))])
 def remove_entry(benchmark_id: int, entry_id: int):
-    """Remove an entry (soft); add the run again to recompute it."""
+    """Remove an entry (soft); add the run again to recompute it (admins only)."""
     try:
         lactions.remove_entry(benchmark_id, entry_id)
     except Exception as e:
@@ -252,11 +252,11 @@ def remove_entry(benchmark_id: int, entry_id: int):
     return Response(status_code=204)
 
 
-@router.post("/{benchmark_id}/retire", status_code=204, dependencies=[Depends(require_right("benchmarks"))])
-def retire_benchmark(benchmark_id: int):
-    """Hide a benchmark from the list."""
+@router.post("/{benchmark_id}/retire", status_code=204)
+def retire_benchmark(benchmark_id: int, user: User = Depends(require_right("benchmarks"))):
+    """Hide a benchmark from the list (only its creator or an admin)."""
     try:
-        bactions.retire(benchmark_id)
+        bactions.retire(benchmark_id, by=user)
     except Exception as e:
         raise _http(e)
     return Response(status_code=204)

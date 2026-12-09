@@ -1,10 +1,42 @@
+import copy
+import functools
 import json
+import threading
+import time
 from collections.abc import Iterator
 from urllib.parse import parse_qs, urlsplit
 
 import requests
 from episerve_specs import MODEL_CARD_SECTIONS
 from app.config import settings
+
+
+CACHE_SECONDS = 30
+_cache: dict[str, tuple[float, object]] = {}
+_cache_lock = threading.Lock()
+
+
+def clear_cache() -> None:
+    """Forget the cached lists (for tests)."""
+    with _cache_lock:
+        _cache.clear()
+
+
+def _cached(function):
+    """Keep the result of a no-argument catalog list for CACHE_SECONDS, so that a burst of requests reads CKAN once.
+    Every caller gets its own copy; failures are not cached."""
+    @functools.wraps(function)
+    def wrapper():
+        now = time.monotonic()
+        with _cache_lock:
+            hit = _cache.get(function.__name__)
+        if hit and now - hit[0] < CACHE_SECONDS:
+            return copy.deepcopy(hit[1])
+        value = function()
+        with _cache_lock:
+            _cache[function.__name__] = (now, copy.deepcopy(value))
+        return value
+    return wrapper
 
 
 def _get(action: str, params: dict) -> dict:
@@ -41,6 +73,7 @@ def _group_packages(group: str) -> Iterator[dict]:
             return
 
 
+@_cached
 def list_models() -> list[dict]:
     """Return all CKAN datasets in the type-model group."""
     models = []
@@ -162,6 +195,7 @@ def list_scenario_cards() -> list[dict]:
     return cards
 
 
+@_cached
 def list_processed_datasets() -> list[dict]:
     """Return processed datasets from CKAN (type-raw-data group)."""
     datasets = []
@@ -190,6 +224,7 @@ def list_processed_datasets() -> list[dict]:
     return datasets
 
 
+@_cached
 def list_model_runs() -> list[dict]:
     """Return model runs from CKAN (type-model-run group)."""
     runs = []

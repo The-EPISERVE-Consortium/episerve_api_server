@@ -111,7 +111,7 @@ def test_create_draft_rejects_invalid_definitions_and_unknown_datasets(world):
 
 
 def test_update_draft_merges_only_the_given_fields(world):
-    actions.update_draft(3, name="Renamed", history_start=date(2025, 12, 3), filters=None)
+    actions.update_draft(3, by=CREATOR, name="Renamed", history_start=date(2025, 12, 3), filters=None)
     bid, name, desc, b = world["log"]["updated"][0]
     assert (bid, name) == (3, "Renamed") and b.history_start == date(2025, 12, 3)
     assert b.filters == () and b.target_column == "v" and b.test_end == date(2026, 9, 30)
@@ -119,13 +119,13 @@ def test_update_draft_merges_only_the_given_fields(world):
 
 def test_update_draft_refuses_final_unknown_and_invalid(world):
     with pytest.raises(actions.NotFound):
-        actions.update_draft(99, name="x")
+        actions.update_draft(99, by=CREATOR, name="x")
     with pytest.raises(DefinitionError):
-        actions.update_draft(3, history_end=date(2026, 4, 5))
+        actions.update_draft(3, by=CREATOR, history_end=date(2026, 4, 5))
     assert world["log"]["updated"] == []
     world["state"]["row"] = _row(finalized_at="2026-10-16 11:00:00", data_commit=COMMIT)
     with pytest.raises(actions.NotDraft):
-        actions.update_draft(3, name="x")
+        actions.update_draft(3, by=CREATOR, name="x")
 
 
 def test_check_resolves_the_defaults_and_builds_the_run_inputs(world):
@@ -390,11 +390,11 @@ def test_a_draft_without_a_recorded_creator_can_only_be_finalized_by_an_admin(wo
 def test_create_and_update_a_draft_with_several_filters(world):
     _create(filters=[("typ", "Influenza A+B"), ("age", "35-59")], created_by=CREATOR.id)
     assert world["log"]["created"][0][2].filters == (("typ", "Influenza A+B"), ("age", "35-59"))
-    actions.update_draft(3, filters=[{"column": "typ", "value": "x"}, {"column": "age", "value": "1"}])
+    actions.update_draft(3, by=CREATOR, filters=[{"column": "typ", "value": "x"}, {"column": "age", "value": "1"}])
     assert world["log"]["updated"][0][3].filters == (("typ", "x"), ("age", "1"))
-    actions.update_draft(3, filters=[])
+    actions.update_draft(3, by=CREATOR, filters=[])
     assert world["log"]["updated"][1][3].filters == ()
-    actions.update_draft(3, filters=None)                                  # null removes them as well
+    actions.update_draft(3, by=CREATOR, filters=None)                                  # null removes them as well
     assert world["log"]["updated"][2][3].filters == ()
 
 
@@ -480,9 +480,9 @@ def test_create_and_update_a_draft_with_covariates(world):
     _create(covariates=COVARIATES, created_by=CREATOR.id)
     cov = world["log"]["created"][0][2].covariates
     assert [(c.name, c.dataset_qid, c.columns, c.aggregation) for c in cov] == [("wetter", "Q2", ("temp",), "mean")]
-    actions.update_draft(3, covariates=[{**COVARIATES[0], "name": "w2", "columns": "temp, rain"}])
+    actions.update_draft(3, by=CREATOR, covariates=[{**COVARIATES[0], "name": "w2", "columns": "temp, rain"}])
     assert world["log"]["updated"][0][3].covariates[0].columns == ("temp", "rain")
-    actions.update_draft(3, covariates=None)
+    actions.update_draft(3, by=CREATOR, covariates=None)
     assert world["log"]["updated"][1][3].covariates == ()
     with pytest.raises(actions.NotFound):
         _create(covariates=[{**COVARIATES[0], "dataset_qid": "Q404"}])

@@ -18,9 +18,20 @@ from lakefs.exceptions import NotFoundException
 
 from app.clients import lakefs as lakefs_client
 from app.config import settings
-from app.pathogen_cards.edit import CARD_FILE
+from app.pathogen_cards.edit import CARD_FILE, EditError
 
 _MAX_BYTES = 20 * 1024 * 1024
+# A card is refused above this size when it is stored, so that it stays below the limit it is read with.
+MAX_WRITE_BYTES = 16 * 1024 * 1024
+
+
+def checked_card_bytes(card: dict, indent: int) -> bytes:
+    """The serialized card; EditError when it is too large to be stored (it could not be read back)."""
+    data = dump_card(card, indent)
+    if len(data) > MAX_WRITE_BYTES:
+        raise EditError(f"The card would be {len(data) // (1024 * 1024)} MiB; the limit is "
+                        f"{MAX_WRITE_BYTES // (1024 * 1024)} MiB.")
+    return data
 
 
 def paths(qid: str) -> tuple[str, str]:
@@ -67,13 +78,14 @@ def write(qid: str, card: dict, fdo: dict, message: str, metadata: dict[str, str
     failed upload or commit is undone, so that no later commit picks it up.
     """
     fdo_path, card_path = paths(qid)
+    card_data = checked_card_bytes(card, indent)
     branch = _repo().branch(settings.lakefs_branch)
     pending = [c.path for c in branch.uncommitted(max_amount=5)]
     if pending:
         raise Pending("The branch has uncommitted changes (" + ", ".join(pending) + "); commit or reset them "
                       "first, or they would be committed with this change.")
     try:
-        branch.object(card_path).upload(data=dump_card(card, indent), mode="wb", pre_sign=False)
+        branch.object(card_path).upload(data=card_data, mode="wb", pre_sign=False)
         branch.object(fdo_path).upload(data=dump_fdo(fdo), mode="wb", pre_sign=False)
         return branch.commit(message=message, metadata=metadata).id
     except Exception:

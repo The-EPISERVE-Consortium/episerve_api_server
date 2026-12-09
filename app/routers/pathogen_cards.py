@@ -16,7 +16,7 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
-from app.auth import require_right
+from app.auth import optional_user, require_right
 from app.pathogen_cards import actions, edit, model_parameters, store
 from app.schemas import (
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
@@ -68,6 +68,18 @@ def _catalog() -> list[dict]:
         return ckan_client.list_pathogen_cards()
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"CKAN error: {e}")
+
+
+def _require_open(qid: str, fdo: dict, user: User | None) -> None:
+    """403 for a restricted card unless the user may write pathogen cards; this guards the stored document, which is
+    read at any version, so the card's current catalog entry counts as well as the record it was read from."""
+    if user is not None and user.can("pathogen-cards"):
+        return
+    profile = fdo.get("profile") if isinstance(fdo, dict) else None
+    restricted = isinstance(profile, dict) and profile.get("accessRights") == "restricted"
+    entry = next((c for c in _catalog() if c["qid"].upper() == qid.upper()), None)
+    if restricted or (entry is not None and entry["access"] == "restricted"):
+        raise HTTPException(status_code=403, detail="access to this pathogen card is restricted")
 
 
 def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
@@ -328,10 +340,13 @@ def withdraw_card(request: PathogenCardReason, qid: str = _QID, dry_run: bool = 
 
 @router.get("/{qid}/document", response_model=PathogenCardStored)
 def get_document(qid: str = _QID, version: str | None = Query(None, pattern="^[0-9a-f]{64}$",
-                                                              description="lakeFS commit (default: the newest)")):
+                                                              description="lakeFS commit (default: the newest)"),
+        user: User | None = Depends(optional_user)):
     """The card and its metadata record as stored, by default at the newest version (which the catalog may
     not show yet). Use it to edit a card: change the card, then PUT it with ``base`` = ``version``."""
-    return _run(lambda: actions.document(qid, version))
+    document = _run(lambda: actions.document(qid, version))
+    _require_open(qid, document["fdo"], user)
+    return document
 
 
 @router.put("/{qid}/document", response_model=PathogenCardChange)

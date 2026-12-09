@@ -71,6 +71,7 @@ def test_list_model_runs_exposes_everything_the_run_read(monkeypatch):
                "resources": []}
     monkeypatch.setattr(ckan, "_get", lambda action, params: {"results": [package]})
     assert ckan.list_model_runs()[0]["input_sources"] == sources
+    ckan.clear_cache()
     bad = {"extras": [{"key": "input_sources", "value": "not json"}], "resources": []}
     monkeypatch.setattr(ckan, "_get", lambda action, params: {"results": [bad]})
     assert ckan.list_model_runs()[0]["input_sources"] == []

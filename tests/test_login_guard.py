@@ -25,9 +25,9 @@ def _fail(email="ada@example.org", ip="1.1.1.1", times=1):
         assert login_guard.authenticate(email, "wrong", ip) is None
 
 
-def test_five_failures_from_one_ip_lock_every_login_from_it_even_the_right_password(_people_and_clock):
-    _fail(times=3)
-    _fail(email="bob@example.org", times=2)  # the failures count together, whatever account they were for
+def test_twenty_failures_from_one_ip_lock_every_login_from_it_even_the_right_password(_people_and_clock):
+    _fail(times=12)
+    _fail(email="bob@example.org", times=8)  # the failures count together, whatever account they were for
     with pytest.raises(login_guard.Locked) as locked:
         login_guard.authenticate("ada@example.org", "right password", "1.1.1.1")
     assert locked.value.retry_after == 900
@@ -38,7 +38,7 @@ def test_five_failures_from_one_ip_lock_every_login_from_it_even_the_right_passw
 
 
 def test_the_lock_ends_when_the_failures_leave_the_window(_people_and_clock):
-    _fail(times=5)
+    _fail(times=20)
     _people_and_clock["now"] += 899
     with pytest.raises(login_guard.Locked) as locked:
         login_guard.authenticate("ada@example.org", "right password", "1.1.1.1")
@@ -48,9 +48,9 @@ def test_the_lock_ends_when_the_failures_leave_the_window(_people_and_clock):
 
 
 def test_a_success_does_not_lower_the_count_of_the_ip(_people_and_clock):
-    _fail(times=4)
+    _fail(times=19)
     assert login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1") == BOB
-    _fail()  # the fifth failure from this IP counts although a login succeeded in between
+    _fail()  # the twentieth failure from this IP counts although a login succeeded in between
     with pytest.raises(login_guard.Locked):
         login_guard.authenticate("bob@example.org", "bobs password", "1.1.1.1")
 
@@ -96,7 +96,7 @@ def test_token_endpoint_answers_429_with_retry_after_once_locked():
     app.include_router(auth_router.router)
     client = TestClient(app)
     body = {"username": "ada@example.org", "password": "wrong"}
-    for _ in range(5):
+    for _ in range(20):
         assert client.post("/auth/token", json=body).status_code == 401
     locked = client.post("/auth/token", json={**body, "password": "right password"})
     assert locked.status_code == 429
