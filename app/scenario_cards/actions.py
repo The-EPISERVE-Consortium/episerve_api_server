@@ -24,7 +24,7 @@ import logging
 import threading
 from dataclasses import dataclass
 
-from episerve_specs import check_scenario_pathogen_card, scenario_card_qid, validate
+from episerve_specs import check_scenario_document, check_scenario_pathogen_card, scenario_card_qid, validate
 
 from app.clients import prefect as prefect_client
 from app.config import settings
@@ -38,6 +38,7 @@ CONFORMS_TO = "https://api.episerve.zib.de/schemas/scenario-card/v1.json"
 FDO_CONFORMS_TO = "https://api.episerve.zib.de/schemas/fdo/v1.json"
 FIRST_VERSION = "0.1.0"
 HEADER_FIELDS = ("display_name", "description", "license")
+MAX_PDF_BYTES = 20 * 1024 * 1024
 
 _lock = threading.Lock()
 
@@ -57,6 +58,8 @@ class Change:
     minor: bool = False         # a new card document: minor version; False: patch version
     bump: bool = True           # False: publish or withdraw, the version stays
     note: str = ""
+    document: bytes | None = None   # a PDF to store with the card
+    remove_document: bool = False   # delete the stored PDF
 
 
 def _dict(value) -> dict:
@@ -133,6 +136,7 @@ def _validate(card: dict, fdo: dict) -> tuple[bool, list[dict]]:
         issues.append({"severity": "error", "path": "fdo:profile/name",
                        "message": f"must be 'scenario-card-{scenario_id}' (from scenario.id)"})
     issues += pinned_issues(card)
+    issues += [i.to_dict() for i in check_scenario_document(card, fdo)]
     issues.sort(key=lambda i: i.get("severity") != "error")
     return not any(i.get("severity") == "error" for i in issues), issues
 
@@ -217,6 +221,52 @@ def update_header(fdo: dict, fields: dict) -> Change:
     return Change("update")
 
 
+def _components(fdo: dict) -> list:
+    return fdo.setdefault("kernel", {}).setdefault("fdo:hasComponent", [])
+
+
+def _drop_document_component(fdo: dict) -> None:
+    kernel = fdo.setdefault("kernel", {})
+    kernel["fdo:hasComponent"] = [c for c in _components(fdo)
+                                  if not (isinstance(c, dict) and c.get("componentId") == store.DOCUMENT_FILE)]
+
+
+def check_pdf(data: bytes) -> None:
+    """EditError unless this is plausibly a PDF within the size limit. The content is not looked at further."""
+    if not data:
+        raise EditError("The PDF is empty.")
+    if len(data) > MAX_PDF_BYTES:
+        raise EditError(f"The PDF is {len(data) // (1024 * 1024)} MiB; the limit is {MAX_PDF_BYTES // (1024 * 1024)} MiB.")
+    if not data.startswith(b"%PDF-"):
+        raise EditError("This is not a PDF (it does not start with %PDF-).")
+
+
+def attach_document(card: dict, fdo: dict, data: bytes, title: str | None) -> Change:
+    """Store a PDF with the card and name it in the card and in the record; replaces the one there."""
+    check_pdf(data)
+    if title is not None and not title.strip():
+        raise EditError("title must not be empty.")
+    scenario = card.setdefault("scenario", {})
+    entry = {"component": store.DOCUMENT_FILE}
+    kept = _dict(scenario.get("document")).get("title")
+    if title is not None or kept:
+        entry["title"] = title.strip() if title is not None else kept
+    scenario["document"] = entry
+    _drop_document_component(fdo)
+    _components(fdo).append({"@id": f"components/{store.DOCUMENT_FILE}", "componentId": store.DOCUMENT_FILE,
+                             "mediaType": "application/pdf", "contentSize": len(data),
+                             "sha256": hashlib.sha256(data).hexdigest()})
+    return Change("document", minor=True, document=data)
+
+
+def remove_document(card: dict, fdo: dict) -> Change:
+    if not _dict(_dict(card.get("scenario")).get("document")):
+        raise EditError("The card has no PDF.")
+    card["scenario"].pop("document")
+    _drop_document_component(fdo)
+    return Change("document-remove", minor=True, remove_document=True)
+
+
 def publish(card: dict) -> Change:
     if status(card) == "published":
         raise EditError("The card is published already.")
@@ -251,7 +301,8 @@ def _commit(qid: str, card: dict, fdo: dict, change: Change, user, card_raw_read
         raise Conflict("The card was changed by someone else meanwhile. Try again.")
     message = f"{qid}: {change.operation}" + (f": {change.note}" if change.note else "") + f" ({user.name})"
     metadata = {"episerve_user": user.name, "episerve_user_id": str(user.id), "operation": change.operation}
-    return store.write(qid, card, fdo, message, metadata, indent=store.indent_of(card_raw_read) if card_raw_read else 2)
+    return store.write(qid, card, fdo, message, metadata, indent=store.indent_of(card_raw_read) if card_raw_read else 2,
+                       document=change.document, remove_document=change.remove_document)
 
 
 def _answer(qid, card, fdo, operation, version, status_changed, issues, dry_run, sync) -> dict:

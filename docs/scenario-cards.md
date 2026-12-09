@@ -30,7 +30,8 @@ every hour, and the API server starts it after each change. lakeFS does not coll
 | Endpoint | What it returns |
 |---|---|
 | `GET /scenario-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
-| `GET /scenario-cards/{qid}?version=` | one card, read through DOIP, with its validation result |
+| `GET /scenario-cards/{qid}?version=` | one card, read through DOIP, with its validation result; `document` holds the title and URL of its PDF, if it has one |
+| `GET /scenario-cards/{qid}/pdf?version=` | the PDF of the card (`404` if it has none) |
 
 The validation of one card has the issues of the document (spec `scenario-card`) and, for a
 scenario that pins a pathogen card, those of checking it against that card read at the pinned
@@ -63,6 +64,8 @@ and subtype. Pinning a draft pathogen card is a warning.
 | `GET /scenario-cards/{qid}/document?version=` | the card and its record as stored, by default at the newest commit, for editing; a restricted card answers `403` unless the user has the `scenario-cards` right |
 | `PUT /scenario-cards/{qid}/document?base=` | replace the card by an edited copy (`base`: the version it was downloaded at) |
 | `PATCH /scenario-cards/{qid}` | change `display_name`, `description` or `license` of the catalog entry |
+| `PUT /scenario-cards/{qid}/pdf?title=&base=` | attach a PDF (the request body, `application/pdf`, at most 20 MiB) or replace the one there |
+| `DELETE /scenario-cards/{qid}/pdf?base=` | remove the PDF |
 | `POST /scenario-cards/{qid}/publish` | release the card for use |
 | `POST /scenario-cards/{qid}/withdraw` | set it back to draft, with `{reason}` |
 | `GET /scenario-cards/{qid}/history` | who changed it, when, in which version |
@@ -78,4 +81,19 @@ The server keeps these rules:
 - The record's `prov:wasDerivedFrom` follows the pin; `kernel.modified` is the time of the change.
 - A `base` older than the head is refused with `409` if the card changed since then.
 
-Commits carry the user and the operation (`create`, `replace`, `update`, `publish`, `withdraw`).
+Commits carry the user and the operation (`create`, `replace`, `update`, `publish`, `withdraw`, `document`,
+`document-remove`).
+
+## The PDF of a card
+
+A card can carry a PDF with a human readable text about the scenario, written elsewhere. It lies in the
+folder of the card as `components/scenario-description.pdf` (always this name, one per card), the metadata
+record lists it as a component (`mediaType: application/pdf`, `contentSize`, `sha256` of the file), and the card
+names it in `scenario.document` (`component`, optional `title`). The server does all three in one commit; a new
+card has no PDF, you attach it afterwards. The upload is checked for size (20 MiB), being non-empty and starting
+with `%PDF-`, nothing more.
+
+The PDF is informal. It is not pinned and not compared with the card, so it can drift away from it: the author is
+responsible for keeping the two in step. A new PDF is a new card document (minor version); every version of the
+card keeps the PDF it had (`GET .../pdf?version=`). Replacing the card with `PUT .../document` must keep
+`scenario.document` as it is (the title may change); to drop the PDF use `DELETE .../pdf`.

@@ -36,6 +36,7 @@ def example(name):
 DELTA = example("covid-delta-homogeneous-1m")
 DELTA["pathogen"]["card"]["sha256"] = hashlib.sha256(PATHOGEN_CARD).hexdigest()
 BERLIN = example("berlin-omicron-2022-08")
+BERLIN["scenario"].pop("document")      # the example names a PDF; a new card has none yet
 QID = "Q2455992909918"
 
 
@@ -56,13 +57,20 @@ class FakeLake:
         fdo_path, card_path = store.paths(qid)
         return files.get(fdo_path), files.get(card_path)
 
-    def write(self, qid, card, fdo, message, metadata, indent=2):
+    def write(self, qid, card, fdo, message, metadata, indent=2, *, document=None, remove_document=False):
         fdo_path, card_path = store.paths(qid)
         files = {**self.commits[self.head], card_path: store.dump_card(card, indent), fdo_path: store.dump_fdo(fdo)}
+        if document is not None:
+            files[store.document_path(qid)] = document
+        if remove_document:
+            files.pop(store.document_path(qid), None)
         commit = hashlib.sha256(f"{len(self.order)}{message}".encode()).hexdigest()
         self.commits[commit], self.messages[commit] = files, (message, metadata)
         self.order.append(commit)
         return commit
+
+    def pdf(self, qid=QID):
+        return self.commits[self.head].get(store.document_path(qid))
 
     def card(self, qid=QID):
         return json.loads(self.read_raw(qid, self.head)[1])
@@ -258,3 +266,108 @@ def test_unknown_card_and_history(lake):
     history = client.get(f"/scenario-cards/{QID}/history", headers=bearer(EDITOR)).json()
     assert [h["operation"] for h in history] == ["publish", "create"]
     assert client.get(f"/scenario-cards/{QID}/history").status_code == 401
+
+
+PDF = b"%PDF-1.7\n% a scenario report\n%%EOF\n"
+
+
+def put_pdf(data=PDF, user=EDITOR, expect=200, **params):
+    response = client.put(f"/scenario-cards/{QID}/pdf", content=data, params=params,
+                          headers={**bearer(user), "Content-Type": "application/pdf"})
+    assert response.status_code == expect, response.text
+    return response.json()
+
+
+def test_a_pdf_is_stored_with_the_card_and_named_in_both_documents(lake):
+    from episerve_specs import validate
+    create()
+    answer = put_pdf(title="Scenario report")
+    assert answer["valid"] and answer["card_version"] == "0.2.0"
+    assert lake.pdf() == PDF
+    assert lake.card()["scenario"]["document"] == {"component": "scenario-description.pdf", "title": "Scenario report"}
+    component = next(c for c in lake.fdo()["kernel"]["fdo:hasComponent"] if c["componentId"] == "scenario-description.pdf")
+    assert component == {"@id": "components/scenario-description.pdf", "componentId": "scenario-description.pdf",
+                         "mediaType": "application/pdf", "contentSize": len(PDF),
+                         "sha256": hashlib.sha256(PDF).hexdigest()}
+    assert validate(lake.fdo(), spec="fdo").valid
+    assert lake.messages[lake.head][1]["operation"] == "document"
+
+
+def test_replacing_the_pdf_keeps_one_component_and_the_title(lake):
+    create()
+    put_pdf(title="Report")
+    put_pdf(PDF + b"more\n")
+    components = [c for c in lake.fdo()["kernel"]["fdo:hasComponent"] if c["componentId"] == "scenario-description.pdf"]
+    assert len(components) == 1 and components[0]["contentSize"] == len(PDF) + 5
+    assert lake.card()["scenario"]["document"]["title"] == "Report"
+
+
+def test_only_a_pdf_within_the_limit_is_stored(lake, monkeypatch):
+    create()
+    monkeypatch.setattr(actions, "MAX_PDF_BYTES", 100)
+    assert "not a PDF" in client.put(f"/scenario-cards/{QID}/pdf", content=b"<html>", headers=bearer(EDITOR)).text
+    assert "empty" in client.put(f"/scenario-cards/{QID}/pdf", content=b"", headers=bearer(EDITOR)).text
+    assert "limit" in client.put(f"/scenario-cards/{QID}/pdf", content=b"%PDF-" + b"x" * 100, headers=bearer(EDITOR)).text
+    assert lake.pdf() is None and "document" not in lake.card()["scenario"]
+
+
+def test_a_body_over_the_limit_is_refused_before_it_is_read(lake):
+    from app import http_guards
+    create()
+    big = b"%PDF-" + b"x" * http_guards.MAX_PDF_BYTES
+    assert client.put(f"/scenario-cards/{QID}/pdf", content=big, headers=bearer(EDITOR)).status_code == 413
+    assert client.post("/scenario-cards", content=b"x" * (http_guards.MAX_BODY_BYTES + 1),
+                       headers=bearer(EDITOR)).status_code == 413
+
+
+def test_the_pdf_needs_the_right_and_an_existing_card(lake):
+    create()
+    put_pdf(user=READER, expect=403)
+    assert client.put(f"/scenario-cards/{QID}/pdf", content=PDF).status_code == 401
+    assert client.put("/scenario-cards/Q1/pdf", content=PDF, headers=bearer(EDITOR)).status_code == 404
+
+
+def test_a_dry_run_writes_nothing(lake):
+    create()
+    head = lake.head
+    answer = put_pdf(dry_run="true")
+    assert answer["dry_run"] and lake.head == head and lake.pdf() is None
+    assert answer["card"]["scenario"]["document"] == {"component": "scenario-description.pdf"}
+
+
+def test_removing_the_pdf(lake):
+    create()
+    client.delete(f"/scenario-cards/{QID}/pdf", headers=bearer(EDITOR)).status_code == 422
+    put_pdf(title="Report")
+    assert client.delete(f"/scenario-cards/{QID}/pdf", headers=bearer(EDITOR)).status_code == 200
+    assert lake.pdf() is None and "document" not in lake.card()["scenario"]
+    assert all(c["componentId"] != "scenario-description.pdf" for c in lake.fdo()["kernel"]["fdo:hasComponent"])
+
+
+def test_removing_a_pdf_that_is_not_there_is_refused(lake):
+    create()
+    assert client.delete(f"/scenario-cards/{QID}/pdf", headers=bearer(EDITOR)).status_code == 422
+
+
+def test_an_edited_card_must_keep_naming_the_pdf(lake):
+    create()
+    put_pdf()
+    stored = client.get(f"/scenario-cards/{QID}/document", headers=bearer(EDITOR)).json()
+    edited = copy.deepcopy(stored["card"])
+    del edited["scenario"]["document"]
+    response = client.put(f"/scenario-cards/{QID}/document", params={"base": stored["version"]}, json=edited,
+                          headers=bearer(EDITOR))
+    assert response.status_code == 422 and "scenario/document" in response.text
+    edited = copy.deepcopy(stored["card"])
+    edited["scenario"]["document"]["title"] = "New title"
+    response = client.put(f"/scenario-cards/{QID}/document", params={"base": stored["version"]}, json=edited,
+                          headers=bearer(EDITOR))
+    assert response.status_code == 200, response.text
+    assert lake.pdf() == PDF
+
+
+def test_a_card_cannot_name_a_pdf_that_is_not_there(lake):
+    card = copy.deepcopy(DELTA)
+    card["scenario"]["document"] = {"component": "scenario-description.pdf"}
+    response = client.post("/scenario-cards", json={"display_name": "T", "card": card}, headers=bearer(EDITOR))
+    assert response.status_code == 422 and "scenario/document" in response.text

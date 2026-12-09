@@ -13,13 +13,15 @@ import logging
 from typing import Literal
 
 from episerve_specs import check_scenario_pathogen_card, validate
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
 
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
+from app.config import settings
 from app.pathogen_cards import edit
 from app.scenario_cards import actions, store
 from app.schemas import (
@@ -172,7 +174,35 @@ def get_scenario_card(qid: str, version: str | None = _VERSION):
     return {**entry, "status": _status(document), "version": version, "card": document,
             "valid": not any(i["severity"] == "error" for i in issues), "issues": issues,
             "pathogen_card_checked": pathogen_card is not None,
-            "resolved": resolved_records(document, pathogen_card)}
+            "resolved": resolved_records(document, pathogen_card),
+            "document": document_link(entry["qid"], document, version)}
+
+
+def document_link(qid: str, document: dict, version: str) -> dict | None:
+    """The card's PDF: its title and where to read it at this version, or None when the card has none."""
+    named = _dict(_dict(document.get("scenario")).get("document"))
+    if not named:
+        return None
+    url = f"{settings.public_url}/scenario-cards/{qid.upper()}/pdf" + (f"?version={version}" if version else "")
+    return {"component": named.get("component"), "title": named.get("title"), "url": url}
+
+
+@router.get("/{qid}/pdf", responses={200: {"content": {"application/pdf": {}}}})
+def get_scenario_pdf(qid: str = Path(pattern="^[Qq][0-9]+$", description="the card's QID"), version: str | None = _VERSION):
+    """The PDF with a human readable description of the scenario, if the card has one. It is informal: written
+    elsewhere and not checked against the card."""
+    entry, document, version = _read(qid, version)
+    if not _dict(_dict(document.get("scenario")).get("document")):
+        raise HTTPException(status_code=404, detail="this scenario card has no PDF")
+    try:
+        content = doip_client.fetch_component(entry["qid"], store.DOCUMENT_FILE, version=version or None, timeout=60)
+    except Exception as e:
+        logger.warning("DOIP error: %s", e)
+        raise HTTPException(status_code=502, detail="DOIP error")
+    if content is None:
+        raise HTTPException(status_code=404, detail="the PDF is not there at this version")
+    return Response(content, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="{entry["qid"].upper()}-scenario-description.pdf"'})
 
 
 # --- writing (needs the right ``scenario-cards``) ---
@@ -261,3 +291,23 @@ def withdraw_scenario_card(request: PathogenCardReason, qid: str = _QID, dry_run
 def get_scenario_history(qid: str = _QID, user: User = Depends(_writer)):
     """Who changed the card, when and in which version; newest first."""
     return _run(lambda: actions.history(qid))
+
+
+@router.put("/{qid}/pdf", response_model=ScenarioCardChange)
+async def put_scenario_pdf(request: Request, qid: str = _QID,
+                           title: str | None = Query(None, description="what the document is called (default: keep the old title)"),
+                           base: str | None = _BASE, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Attach a PDF to the card, or replace the one there. The body is the PDF itself (``application/pdf``, at
+    most 20 MiB). It is a human readable description written elsewhere: informal, it can drift away from the card
+    and the author is responsible for keeping them in step. The card names it in ``scenario.document``."""
+    data = await request.body()
+    return await run_in_threadpool(lambda: _run(lambda: actions.change(
+        qid, user, lambda c, f: actions.attach_document(c, f, data, title), base=base, dry_run=dry_run)))
+
+
+@router.delete("/{qid}/pdf", response_model=ScenarioCardChange)
+def delete_scenario_pdf(qid: str = _QID, base: str | None = _BASE, dry_run: bool = _DRY_RUN,
+                        user: User = Depends(_writer)):
+    """Remove the PDF from the card (older versions of the card keep theirs)."""
+    return _run(lambda: actions.change(qid, user, lambda c, f: actions.remove_document(c, f), base=base,
+                                       dry_run=dry_run))

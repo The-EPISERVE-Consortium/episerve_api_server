@@ -107,6 +107,7 @@ class ScenarioCardDocument(ScenarioCard):
     issues: list[dict[str, Any]] = []
     pathogen_card_checked: bool = False
     resolved: dict[str, dict[str, Any]] = {}   # parameter -> the pinned card's record it takes (unit, summary, source ...)
+    document: dict[str, Any] | None = None     # the card's PDF, if it has one: title and url (informal, see the docs)
 
 
 class PathogenCardEvidence(BaseModel):

@@ -5,10 +5,14 @@ passes untouched.
 """
 
 import json
+import re
 import time
 
 # No JSON route of this API needs more; a larger body is refused before anything parses it.
 MAX_BODY_BYTES = 4 * 1024 * 1024
+# The one route that takes a file: the PDF of a scenario card (PUT /scenario-cards/<QID>/pdf).
+MAX_PDF_BYTES = 20 * 1024 * 1024
+_PDF_ROUTE = re.compile(r"^/scenario-cards/[Qq][0-9]+/pdf$")
 
 SECURITY_HEADERS = [
     (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
@@ -62,9 +66,12 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = self.max_bytes
+        if scope["method"] == "PUT" and _PDF_ROUTE.match(scope["path"]):
+            limit = max(limit, MAX_PDF_BYTES)
         declared = dict(scope["headers"]).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.max_bytes:
-            await _send_413(send, self.max_bytes)
+        if declared.isdigit() and int(declared) > limit:
+            await _send_413(send, limit)
             return
 
         received = 0
@@ -75,7 +82,7 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     raise _TooLarge
             return message
 
@@ -89,7 +96,7 @@ class BodyLimitMiddleware:
             await self.app(scope, limited_receive, tracking_send)
         except _TooLarge:
             if not started:
-                await _send_413(send, self.max_bytes)
+                await _send_413(send, limit)
 
 
 class RateLimitMiddleware:

@@ -217,3 +217,29 @@ def test_a_scenario_is_derived_from_its_pinned_pathogen_card():
 
 def test_a_scenario_without_a_pathogen_card_has_no_event():
     assert lineage.event_for(QID, _scenario_fdo(derived=False)) == (None, [])
+
+
+def test_a_card_without_a_pdf_has_no_document(catalog, card):
+    assert client.get(f"/scenario-cards/{QID}").json()["document"] is None
+    assert client.get(f"/scenario-cards/{QID}/pdf").status_code == 404
+
+
+def test_the_pdf_is_served_at_the_version_of_the_card(catalog, card, monkeypatch):
+    document, _, _ = card
+    document["scenario"]["document"] = {"component": "scenario-description.pdf", "title": "Report"}
+    calls = []
+    original = router.doip_client.fetch_component
+
+    def fetch(qid, component, version=None, timeout=30):
+        calls.append((qid, component, version))
+        return b"%PDF-1.7 content" if component == "scenario-description.pdf" else original(qid, component, version)
+
+    monkeypatch.setattr(router.doip_client, "fetch_component", fetch)
+    link = client.get(f"/scenario-cards/{QID}").json()["document"]
+    assert link == {"component": "scenario-description.pdf", "title": "Report",
+                    "url": f"https://api.episerve.zib.de/scenario-cards/{QID}/pdf?version={COMMIT}"}
+    response = client.get(f"/scenario-cards/{QID}/pdf")
+    assert response.status_code == 200 and response.content == b"%PDF-1.7 content"
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith("inline;")
+    assert (QID, "scenario-description.pdf", COMMIT) in calls
