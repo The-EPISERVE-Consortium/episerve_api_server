@@ -67,6 +67,8 @@ class FakeLake:
 @pytest.fixture
 def lake(monkeypatch):
     fake = FakeLake()
+    from app.clients import ckan
+    monkeypatch.setattr(ckan, "list_pathogen_cards", lambda: [])         # no test reads the live catalog
     monkeypatch.setattr(store, "head", lambda: fake.head)
     monkeypatch.setattr(store, "read_raw", fake.read_raw)
     monkeypatch.setattr(store, "write", fake.write)
