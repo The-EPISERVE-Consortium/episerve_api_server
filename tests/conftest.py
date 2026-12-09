@@ -23,6 +23,13 @@ def _no_catalog_for_qids(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_lakefs_for_benchmark_qids(monkeypatch):
+    """Without lakeFS: no benchmark object has the QID that was just minted (tests/test_benchmark_free_qid.py tests the check)."""
+    from app.clients import lakefs
+    monkeypatch.setattr(lakefs, "benchmark_qid_taken", lambda qid: False)
+
+
+@pytest.fixture(autouse=True)
 def _known_users(monkeypatch):
     """Without a database: user 1 is an admin (the tests' AUTH headers belong to it)."""
     install_users(monkeypatch, ADMIN)

@@ -233,6 +233,12 @@ def write_benchmark_objects(files: dict[str, bytes], message: str) -> tuple[str,
     return settings.lakefs_branch, branch.head.id
 
 
+def benchmark_qid_taken(qid: str) -> bool:
+    """True when the benchmarks repository already holds an object with this QID (its FDO is there)."""
+    repo = lakefs.Repository(settings.lakefs_benchmarks_repo, client=_client())
+    return repo.branch(settings.lakefs_branch).object(f"{_shard_qid(qid)}/{qid.upper()}.fdo.json").exists()
+
+
 def read_benchmark_component(commit: str, qid: str, filename: str, max_bytes: int) -> bytes:
     """Read a component of a generated benchmark object at a commit of the benchmarks repository.
 

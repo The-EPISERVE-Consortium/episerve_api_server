@@ -6,6 +6,7 @@ spec makes model runs read their input at the same commit.
 """
 
 import json
+import logging
 from io import BytesIO
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +28,8 @@ from app.dataset_preview import MAX_DOWNLOAD_BYTES
 from app.leaderboard import loaders
 from app.leaderboard.loaders import LoadError
 from app.users import User
+
+log = logging.getLogger(__name__)
 
 _EDITABLE = {
     "name", "description", "dataset_qid", "target_column", "date_column", "test_start", "test_end",
@@ -251,6 +254,26 @@ def _check_definition(definition_bytes: bytes) -> None:
         raise LoadError("The benchmark definition does not meet its spec: " + "; ".join(errors))
 
 
+def _free_qid(attempts: int = 10) -> str:
+    """A new QID (seconds plus 3 random digits) with no object under it in the benchmarks repository.
+
+    Two benchmarks created in the same second could otherwise get the same QID and the second would overwrite
+    the first one's files. A repository that cannot be asked does not block: the commit that follows needs it anyway.
+
+    Raises:
+        LoadError: Every one of ``attempts`` QIDs is taken.
+    """
+    for _ in range(attempts):
+        qid = fdo.mint_qid()
+        try:
+            if not lakefs_client.benchmark_qid_taken(qid):
+                return qid
+        except Exception as e:      # noqa: BLE001
+            log.warning("Could not check whether %s is taken: %s", qid, e)
+            return qid
+    raise LoadError("Could not find a free QID for the generated files; try again.")
+
+
 def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materialize.Built",
               sources: list | None, view: dict) -> dict:
     """Store data, a portable definition, and FDO metadata in one lakeFS commit.
@@ -268,7 +291,7 @@ def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materi
     """
     input_bytes, input_sha = materialize.to_parquet(built.input)
     reference_bytes, reference_sha = materialize.to_parquet(built.reference)
-    qid = fdo.mint_qid()
+    qid = _free_qid()
     source_qids = sorted({benchmark.dataset_qid, *(c.dataset_qid for c in benchmark.covariates)})
     parts = {
         "input": ("input.parquet", input_bytes, input_sha, built.input),
