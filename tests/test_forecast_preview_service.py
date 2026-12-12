@@ -386,3 +386,19 @@ def test_ambiguous_axes_offer_cached_manual_columns_without_changing_input(world
     world['restricted'].add('Q2')
     with pytest.raises(service.PreviewError):
         service.preview('Q1')
+
+
+def test_predictions_with_row_positions_get_dates_and_observed_values(world):
+    """A model that wrote row positions for a text date column is charted on dates, with the source's truth."""
+    world['input'] = parquet(pd.DataFrame({'day': ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'],
+                                         'value': [2, 4, 6, 8]}))
+    world['workflow']['data_transformation_sql'] = [
+        "SELECT day, value * 2 AS target FROM df WHERE day <= '2026-01-02' ORDER BY day"]
+    world['predictions'] = (b'day\tx_auto_converted\ttarget\ttarget_q10\ttarget_q90\n'
+                            b'3\t3\t11\t10\t12\n4\t4\t15\t14\t16\n')
+    result = service.preview('Q1')
+    assert [p['x'] for p in result['predictions'][0]['points']] == ['2026-01-03', '2026-01-04']
+    assert not result['predictions'][0]['position_axis']
+    assert result['inputs'][0]['reference']['series'][0]['points'] == [
+        {'x': '2026-01-03', 'value': 12.}, {'x': '2026-01-04', 'value': 16.}]
+    assert world['downloads'].count(SOURCE) == 1

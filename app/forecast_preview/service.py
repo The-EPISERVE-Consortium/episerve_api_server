@@ -193,19 +193,30 @@ def _build(qid: str, commit: str, sources: list[dict], config: dict) -> dict:
     except Exception as exc:
         raise PreviewError('No readable predictions are available for this run version.') from exc
     inputs, warnings, complete = [], [], True
+    read = {}  # source index -> (bytes, supplied table), read once
+    if 'x_auto_converted' in output.columns and len(sources) == 1 and sources[0]['available']:
+        # predictions with row positions instead of dates get the dates of the input they were made from
+        try:
+            content = _read_source(sources[0])
+            read[0] = (content, data.input_frame(content, sources[0]['sql']))
+            output = data.dated_positions(output, read[0][1])
+        except Exception:
+            logger.warning('Could not date the row positions of %s', qid, exc_info=True)
     try:
         predictions = data.series(output, forecast=True)
     except ValueError:
         predictions = []
         warnings.append('Predictions are readable, but automatic chart mapping is unavailable. Choose X and Y columns below.')
-    for source in sources:
+    for index, source in enumerate(sources):
         description = {key: value for key, value in source.items() if key not in ('path', 'available', 'reference')}
         content = None
         try:
             if not source['available']:
                 raise ValueError('The source version is unavailable.')
-            content = _read_source(source)
-            frame = data.input_frame(content, source['sql'])
+            content, frame = read.get(index) or (None, None)
+            if content is None:
+                content = _read_source(source)
+                frame = data.input_frame(content, source['sql'])
             description['table'] = data.table(frame)
             description['manual'] = data.manual_table(frame)
             description['series'] = data.series(frame, forecast=False)

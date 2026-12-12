@@ -188,6 +188,73 @@ def series(frame: pd.DataFrame, *, forecast: bool) -> list[dict]:
     return out
 
 
+def _calendar_column(frame: pd.DataFrame) -> tuple[str, list[pd.Timestamp], bool] | None:
+    """The one date or ISO-week column of a table, as timestamps.
+
+    Args:
+        frame: Supplied input table.
+
+    Returns:
+        Column name, its values as timestamps (ISO weeks as their Mondays) and whether they are ISO weeks;
+        None when the table has no such column, several, or gaps in it.
+    """
+    found = []
+    for column in frame.columns:
+        values = frame[column]
+        if values.isna().any() or values.empty:
+            continue
+        if pd.api.types.is_datetime64_any_dtype(values):
+            found.append((str(column), list(pd.to_datetime(values)), False))
+            continue
+        text = values.map(lambda v: v.isoformat() if hasattr(v, 'isoformat') else str(v))
+        if text.str.fullmatch(r'\d{4}-W\d{2}').all():
+            found.append((str(column), [pd.Timestamp.fromisocalendar(int(t[:4]), int(t[6:]), 1) for t in text], True))
+        elif text.str.fullmatch(r'\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?').all():
+            found.append((str(column), list(pd.to_datetime(text, format='ISO8601')), False))
+    return found[0] if len(found) == 1 else None
+
+
+def dated_positions(output: pd.DataFrame, supplied: pd.DataFrame) -> pd.DataFrame:
+    """Give predictions that carry row positions the dates of those rows.
+
+    Some models write the 1-indexed row position of the supplied input instead of a date when the input's date
+    column is text (with an ``x_auto_converted`` column equal to the axis). When the supplied input has one date
+    column with evenly spaced, increasing dates, position p is the date of row p, and positions after the last row
+    continue at that spacing. Anything else is returned unchanged.
+
+    Args:
+        output: Recorded predictions.
+        supplied: The supplied input the model read (after its SQL).
+
+    Returns:
+        Predictions with dates (ISO weeks for weekly ISO-week input) in the axis column and no
+        ``x_auto_converted``, or ``output`` unchanged.
+    """
+    if 'x_auto_converted' not in output.columns or len(supplied) < 2:
+        return output
+    calendar = _calendar_column(supplied)
+    if not calendar or calendar[0] not in output.columns or calendar[0] == 'x_auto_converted':
+        return output
+    column, dates, weeks = calendar
+    positions = output[column]
+    if (not pd.api.types.is_numeric_dtype(positions) or not positions.equals(output['x_auto_converted'])
+            or not ((positions > 0) & (positions % 1 == 0)).all()):
+        return output
+    steps = {later - earlier for earlier, later in zip(dates, dates[1:])}
+    if len(steps) != 1 or next(iter(steps)) <= pd.Timedelta(0):
+        return output
+    step, last = next(iter(steps)), len(dates)
+
+    def label(position: int) -> str:
+        moment = dates[position - 1] if position <= last else dates[-1] + step * (position - last)
+        if weeks:
+            year, week, _ = moment.isocalendar()
+            return f'{year}-W{week:02d}'
+        return moment.date().isoformat() if moment == moment.normalize() else moment.isoformat()
+
+    return output.drop(columns=['x_auto_converted']).assign(**{column: [label(int(p)) for p in positions]})
+
+
 def table(frame: pd.DataFrame) -> dict:
     """Provide a small escaped-by-the-client table for ambiguous chart mappings.
 

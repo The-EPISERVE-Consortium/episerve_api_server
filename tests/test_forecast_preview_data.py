@@ -135,3 +135,24 @@ def test_manual_samples_bound_bytes_and_preserve_nulls_and_single_rows():
     single = data.manual_table(pd.DataFrame({'week': ['2026-W01'], 'week_start': ['2025-12-29'], 'value': [0]}))
     assert single['rows'] == [['2026-W01', '2025-12-29', 0.]]
     assert not single['sampled'] and single['row_numbers'] == [1]
+
+
+def test_row_positions_get_the_dates_of_the_input_rows():
+    """Positions after the last row continue at the input's spacing; earlier ones are the rows' own dates."""
+    from app.forecast_preview.data import dated_positions
+    supplied = pd.DataFrame({'Meldedatum': ['2025-10-29', '2025-10-30', '2025-10-31'], 'v': [1., 2., 3.]})
+    output = pd.DataFrame({'Meldedatum': [3, 4, 5], 'x_auto_converted': [3, 4, 5], 'v': [3., 4., 5.]})
+    dated = dated_positions(output, supplied)
+    assert list(dated['Meldedatum']) == ['2025-10-31', '2025-11-01', '2025-11-02']
+    assert 'x_auto_converted' not in dated.columns
+    weeks = pd.DataFrame({'week': ['2022-W51', '2022-W52'], 'v': [1., 2.]})
+    out = pd.DataFrame({'week': [3, 4], 'x_auto_converted': [3, 4], 'v': [1., 2.]})
+    assert list(dated_positions(out, weeks)['week']) == ['2023-W01', '2023-W02']
+
+
+def test_row_positions_stay_when_the_input_dates_are_uneven_or_absent():
+    from app.forecast_preview.data import dated_positions
+    output = pd.DataFrame({'d': [3], 'x_auto_converted': [3], 'v': [1.]})
+    uneven = pd.DataFrame({'d': ['2025-10-01', '2025-10-02', '2025-10-05'], 'v': [1., 2., 3.]})
+    labels = pd.DataFrame({'d': ['a', 'b', 'c'], 'v': [1., 2., 3.]})
+    assert dated_positions(output, uneven) is output and dated_positions(output, labels) is output
