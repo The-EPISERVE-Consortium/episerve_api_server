@@ -133,7 +133,7 @@ def get_run_spec(benchmark_id: int):
 @router.get("/{benchmark_id}/leaderboard", response_model=BenchmarkLeaderboardOut)
 def get_leaderboard(
     benchmark_id: int,
-    rank_by: Literal["mae", "rmse", "coverage", "interval_score"] = "interval_score",
+    rank_by: Literal["mae", "rmse", "coverage", "interval_score"] = "mae",
     all_runs: bool = Query(False, description="Show every entry instead of the best entry per model"),
 ):
     """The stored, ranked leaderboard of a benchmark (database only)."""

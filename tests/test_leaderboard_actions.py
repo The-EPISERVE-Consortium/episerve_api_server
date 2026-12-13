@@ -182,7 +182,7 @@ def test_read_leaderboard_hides_drafts_but_shows_retired_boards(world, monkeypat
     assert actions.read_leaderboard(3).name == FINAL_ROW["name"]
 
 
-def test_best_entries_ranks_by_interval_score_and_falls_back_to_mae(monkeypatch):
+def test_best_entries_ranks_by_mae_and_falls_back_to_interval_score(monkeypatch):
     from app.leaderboard import actions, store
     from app.leaderboard.service import Entry
 
@@ -195,11 +195,13 @@ def test_best_entries_ranks_by_interval_score_and_falls_back_to_mae(monkeypatch)
         1: [entry("a", mae=1.0, interval_score=5.0), entry("b", mae=9.0, interval_score=3.0)],
         2: [entry("c", mae=2.0), entry("d", mae=1.5)],
         3: [entry("e")],
+        4: [entry("f", interval_score=4.0), entry("g", interval_score=2.0)],
     })
-    best = actions.best_entries([1, 2, 3])
-    assert best[1] == {"model_name": "b", "metric": "interval_score", "value": 3.0}
+    best = actions.best_entries([1, 2, 3, 4])
+    assert best[1] == {"model_name": "a", "metric": "mae", "value": 1.0}
     assert best[2] == {"model_name": "d", "metric": "mae", "value": 1.5}
     assert 3 not in best
+    assert best[4] == {"model_name": "g", "metric": "interval_score", "value": 2.0}
 
 
 def test_candidates_list_runs_that_read_the_input_file(world):

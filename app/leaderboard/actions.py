@@ -94,7 +94,7 @@ def remove_entry(benchmark_id: int, entry_id: int) -> None:
         raise NotFound(f"Entry {entry_id} not found on benchmark {benchmark_id}")
 
 
-def read_leaderboard(benchmark_id: int, rank_by: str = "interval_score", best_per_model: bool = True) -> Leaderboard:
+def read_leaderboard(benchmark_id: int, rank_by: str = "mae", best_per_model: bool = True) -> Leaderboard:
     """The stored, ranked board; database only.
 
     Raises:
@@ -117,14 +117,14 @@ def read_leaderboard(benchmark_id: int, rank_by: str = "interval_score", best_pe
 def best_entries(benchmark_ids: list[int]) -> dict[int, dict]:
     """The best entry of each benchmark that has entries (database only).
 
-    Ranked by interval score; if no entry has one, by MAE.
+    Ranked by MAE; if no entry has one, by interval score.
 
     Returns:
         ``{benchmark_id: {"model_name", "metric", "value"}}``; benchmarks without a usable entry are absent.
     """
     best = {}
     for benchmark_id, entries in store.list_scores(benchmark_ids).items():
-        for metric in ("interval_score", "mae"):
+        for metric in ("mae", "interval_score"):
             ranked = [e for e in rank_entries(entries, metric, False) if e.metrics.get(metric) is not None]
             if ranked:
                 best[benchmark_id] = {"model_name": ranked[0].model_name, "metric": metric,

@@ -136,7 +136,7 @@ and `<target>_q90` columns; they are shown only when every scored date has both.
 | `POST /benchmarks/{id}/retire` | `benchmarks`, the creator or an admin | 204 | Retire a benchmark |
 | `PUT /benchmarks/{id}/description` | `admin` | 200 | Change the description in any state |
 | `GET /benchmarks/{id}/run-spec` | open | 200 | Generated input file (DOIP URL with `?version=`), empty SQL, column names, file name and `prediction_length`/`prediction_offset` of a final benchmark |
-| `GET /benchmarks/{id}/leaderboard?rank_by=&all_runs=` | open | 200 | Stored ranking. `rank_by`: `mae`, `rmse`, `coverage`, `interval_score` (default); `all_runs=false` (default) shows each model's best entry |
+| `GET /benchmarks/{id}/leaderboard?rank_by=&all_runs=` | open | 200 | Stored ranking. `rank_by`: `mae` (default), `rmse`, `coverage`, `interval_score`; `all_runs=false` (default) shows each model's best entry |
 | `POST /benchmarks/{id}/entries` | `admin` | 201 | Score and add a run (`{"run_qid": ...}`) |
 | `DELETE /benchmarks/{id}/entries/{entry_id}` | `admin` | 204 | Remove an entry |
 
