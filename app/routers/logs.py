@@ -4,8 +4,8 @@ import json
 import logging
 
 import pymysql
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import settings
 
@@ -20,12 +20,24 @@ class LogEntry(BaseModel):
     context: dict | None = None
 
 
-@router.post("/logs", status_code=201)
-def create_log(entry: LogEntry, authorization: str = Header(default="")):
+def require_token(authorization: str = Header(default="")) -> None:
     token = settings.process_log_token
     supplied = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
-    if not token or not hmac.compare_digest(supplied, token):
+    # compared as bytes: compare_digest raises TypeError on non-ASCII strings
+    if not token or not hmac.compare_digest(supplied.encode(), token.encode()):
         raise HTTPException(status_code=401, detail="Invalid bearer token")
+
+
+async def read_entry(request: Request, _: None = Depends(require_token)) -> LogEntry:
+    """The body, read and validated only after the token check (a body parameter would be parsed before it)."""
+    try:
+        return LogEntry.model_validate_json(await request.body())
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid log entry") from exc
+
+
+@router.post("/logs", status_code=201, include_in_schema=False)
+def create_log(entry: LogEntry = Depends(read_entry)):
     if len(json.dumps(entry.context, ensure_ascii=False)) > 16000:
         raise HTTPException(status_code=413, detail="context too large")
     conn = None
