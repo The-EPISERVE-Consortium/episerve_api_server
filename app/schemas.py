@@ -220,6 +220,7 @@ class ScenarioModelStart(BaseModel):
     initial: dict[str, float] = {}       # fraction of the population in each state other than susceptible
     effective_susceptible: float         # the fraction that can be infected, from protection or vaccination
     effective_susceptible_basis: str
+    vaccination: dict[str, Any] | None = None   # {coverage, efficacy, basis}: the protection as one vaccinated share
     not_used: list[str] = []             # what a compartmental model leaves out
 
 

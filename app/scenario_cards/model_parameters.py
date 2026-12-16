@@ -114,6 +114,26 @@ def _overall(shares: list[float], by_group: list[float]) -> float:
     return sum(s * v for s, v in zip(shares, by_group))
 
 
+def _vaccination(population: dict, shares: list[float], protected: list[float] | None, basis: str | None, n: int):
+    """The protection as one vaccinated share with one effectiveness against infection, or None.
+
+    For a model with a vaccine (a random ``coverage`` share is vaccinated and ``efficacy`` of them are fully
+    protected). One vaccination level gives its own coverage and effectiveness, weighted by the age shares.
+    With several levels, or protection given directly, the overall protected share is the coverage and the
+    efficacy is 1: the same number of protected people, so the same ``effective_susceptible``.
+    """
+    if not protected or _overall(shares, protected) <= 0.0:
+        return None
+    overall = _overall(shares, protected)
+    levels = _dict(population.get("vaccination")).get("status")
+    if basis != "population.protection.infection" and isinstance(levels, list) and len(levels) == 1:
+        coverage = _per_group(_dict(levels[0]).get("coverage"), n)
+        if coverage is not None and _overall(shares, coverage) > 0.0:
+            share = _overall(shares, coverage)
+            return {"coverage": share, "efficacy": min(1.0, overall / share), "basis": basis}
+    return {"coverage": min(1.0, overall), "efficacy": 1.0, "basis": basis}
+
+
 def start(document: dict) -> dict:
     """The starting state of a scenario: population, state fractions and the effectively susceptible fraction.
 
@@ -145,14 +165,15 @@ def start(document: dict) -> dict:
                     break
                 protected = [p + c * e for p, c, e in zip(protected, coverage, effectiveness)]
             basis = "vaccination coverage x effectiveness against infection" if protected is not None else None
+    vaccination = _vaccination(population, shares, protected, basis, n)
     susceptible = [max(0.0, 1.0 - in_state[g]) for g in range(n)]
     effective = [susceptible[g] * (1.0 - (protected[g] if protected else 0.0)) for g in range(n)]
     not_used = []
     if n > 1:
         not_used.append("age groups: one group is simulated")
     if protected:
-        not_used.append("vaccination and protection: the model has no protected state; "
-                        "effective_susceptible is the share of the population that can be infected")
+        not_used.append("vaccination and protection: only as one vaccinated share with one effectiveness "
+                        "(vaccination); effective_susceptible is the share of the population that can be infected")
     if _dict(document.get("pathogen")).get("parameters", {}).keys() & {
             "hospitalisation_risk", "icu_risk", "case_fatality_risk", "hospital_length_of_stay"}:
         not_used.append("severity and hospital stay: the model has no hospital compartment")
@@ -162,6 +183,7 @@ def start(document: dict) -> dict:
             "initial": {s: _overall(shares, f) for s, f in fractions.items() if f is not None},
             "effective_susceptible": _overall(shares, effective),
             "effective_susceptible_basis": basis or "no vaccination or protection: everyone not in a state is susceptible",
+            "vaccination": vaccination,
             "not_used": not_used}
 
 

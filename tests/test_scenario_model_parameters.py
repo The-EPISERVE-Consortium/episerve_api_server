@@ -163,3 +163,33 @@ def test_start_protection_by_age_group_is_weighted_by_the_shares():
 def test_start_names_severity_parameters_as_not_used():
     document = scenario(parameters={"hospitalisation_risk": {"type": "record", "record": "ev-9"}})
     assert any(n.startswith("severity") for n in smp.start(document)["not_used"])
+
+
+def test_start_vaccination_gives_one_level_its_coverage_and_efficacy():
+    population = {"count": 500, "initial": {"infectious": 0.002},
+                  "vaccination": {"status": [{"name": "v", "coverage": 0.933, "effectiveness": {"infection": 0.97}}]}}
+    v = smp.start(scenario(population=population))["vaccination"]
+    assert v["coverage"] == pytest.approx(0.933) and v["efficacy"] == pytest.approx(0.97)
+
+
+def test_start_vaccination_of_several_levels_or_given_protection_is_one_protected_share():
+    levels = {"count": 100, "initial": {}, "vaccination": {"status": [
+        {"name": "a", "coverage": 0.5, "effectiveness": {"infection": 0.8}},
+        {"name": "b", "coverage": 0.2, "effectiveness": {"infection": 0.5}}]}}
+    v = smp.start(scenario(population=levels))["vaccination"]
+    assert v["coverage"] == pytest.approx(0.5) and v["efficacy"] == 1.0
+    given = {"count": 100, "initial": {}, "protection": {"infection": 0.25}}
+    v = smp.start(scenario(population=given))["vaccination"]
+    assert v["coverage"] == pytest.approx(0.25) and v["efficacy"] == 1.0
+    assert v["basis"] == "population.protection.infection"
+
+
+def test_start_has_no_vaccination_without_protection():
+    assert smp.start(scenario())["vaccination"] is None
+
+
+def test_start_vaccination_weights_age_groups_by_their_shares():
+    population = {"count": 100, "age_groups": [0, 18], "age_shares": [0.25, 0.75], "initial": {},
+                  "vaccination": {"status": [{"name": "v", "coverage": [0.0, 0.8], "effectiveness": {"infection": 0.9}}]}}
+    v = smp.start(scenario(population=population))["vaccination"]
+    assert v["coverage"] == pytest.approx(0.6) and v["efficacy"] == pytest.approx(0.9)

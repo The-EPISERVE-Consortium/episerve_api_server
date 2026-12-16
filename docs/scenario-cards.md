@@ -108,8 +108,12 @@ none) and `rules` is the version of these rules.
 yet in a state, less the protected. Protection is `population.protection.infection` if the card gives it, otherwise
 the coverage times the effectiveness against infection of each vaccination level
 (`effective_susceptible_basis` names which). A compartmental model without a protected state cannot use the
-vaccination itself; `not_used` lists what it leaves out (age groups, vaccination and protection, severity and
-hospital stay). An unknown formalism is `404`.
+vaccination itself. `vaccination` gives the protection as one vaccinated share for a model with a vaccine: `coverage`
+(the share vaccinated) and `efficacy` (the share of them fully protected). One vaccination level gives its own
+coverage and effectiveness against infection, weighted by `age_shares`; several levels, or `population.protection`,
+give the overall protected share as `coverage` with `efficacy` 1, which protects the same number of people. It is
+`null` without vaccination or protection. `not_used` lists what a compartmental model leaves out (age groups,
+vaccination and protection beyond that one share, severity and hospital stay). An unknown formalism is `404`.
 
 ```bash
 curl -s "$API/scenario-cards/Q4681400746424/model-parameters/seir" | jq '.complete, .derived, .start'
