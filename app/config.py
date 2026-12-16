@@ -84,6 +84,12 @@ class Settings:
     benchmarks_user: str = os.environ.get("BENCHMARKS_USER") or os.environ.get("BLACKBOARD_USER", "")
     benchmarks_password: str = os.environ.get("BENCHMARKS_PASSWORD") or os.environ.get("BLACKBOARD_PASSWORD", "")
 
+    # Optional bearer token for process log ingestion.
+    process_log_token: str = os.environ.get("EPISERVE_LOG_TOKEN", "")
+    process_logs_db: str = os.environ.get("PROCESS_LOGS_DB", "episerve_logs")
+    process_logs_user: str = os.environ.get("PROCESS_LOGS_USER", "")
+    process_logs_password: str = os.environ.get("PROCESS_LOGS_PASSWORD", "")
+
     # Mail (AgentMail): the API key and the inbox (its address) mails are sent from
     agentmail_api_key: str = os.environ.get("AGENTMAIL_API_KEY", "")
     agentmail_inbox: str = os.environ.get("AGENTMAIL_INBOX", "")
