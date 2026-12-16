@@ -235,6 +235,17 @@ def list_drafts() -> list[dict]:
     return _list("b.finalized_at IS NULL AND b.retired_at IS NULL")
 
 
+def list_materialized() -> list[dict]:
+    """Id and generated-file manifest of every benchmark that has one, in any state."""
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, materialized FROM benchmarks WHERE materialized IS NOT NULL")
+            return list(cur.fetchall())
+    finally:
+        conn.close()
+
+
 def get(benchmark_id: int) -> dict | None:
     """One benchmark row in any state, or None."""
     conn = _connect()

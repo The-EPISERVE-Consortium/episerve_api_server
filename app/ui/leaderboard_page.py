@@ -4,6 +4,9 @@ import html
 import logging
 from urllib.parse import quote
 
+from fastapi.responses import RedirectResponse
+
+from app.benchmarks.definition import DefinitionError
 from nicegui import run, ui
 
 from app.ui import benchmark_details, run_details, session
@@ -193,6 +196,16 @@ def _criteria_section() -> None:
         ).props("dense flat").classes("epi-benchmark-table w-full")
 
 
+def _by_qid(ref: str) -> int | None:
+    """The id behind a QID in a page address; None for a number and for a QID no benchmark has."""
+    if not ref[:1] in ("Q", "q"):
+        return None
+    try:
+        return bactions.resolve_id(ref)
+    except (bactions.NotFound, DefinitionError):
+        return None
+
+
 def register_leaderboard_page() -> None:
     """Register ``/ui/benchmarks/{id}`` (and redirect ``/ui/leaderboard``). Reads the database only; never CKAN, DOIP or lakeFS."""
 
@@ -205,7 +218,7 @@ def register_leaderboard_page() -> None:
         ui.navigate.to(target)
 
     @ui.page("/ui/benchmarks/{benchmark_id}/runs/{run_qid}")
-    def run_page(benchmark_id: int, run_qid: str, tab: str = "results"):
+    def run_page(benchmark_id: str, run_qid: str, tab: str = "results"):
         """Render one stored run and its requested detail tab.
 
         Args:
@@ -213,6 +226,9 @@ def register_leaderboard_page() -> None:
             run_qid: Identifier of the run to display.
             tab: Initial Results, Forecast data, or Run details tab.
         """
+        if (found := _by_qid(benchmark_id)) is not None:
+            return RedirectResponse(f"/ui/benchmarks/{found}/runs/{quote(run_qid, safe='')}?tab={quote(tab, safe='')}")
+        benchmark_id = int(benchmark_id) if benchmark_id.isdecimal() else -1
         header("/ui/benchmarks", api=f"benchmarks/{benchmark_id}/leaderboard?all_runs=true")
         ui.add_css(BENCHMARK_DETAIL_CSS)
         with ui.column().classes("epi-page epi-benchmark-page epi-run-page"):
@@ -233,13 +249,16 @@ def register_leaderboard_page() -> None:
             run_details.render(entry, board, tab=tab)
 
     @ui.page("/ui/benchmarks/{benchmark_id}")
-    def leaderboard_page(benchmark_id: int, tab: str = _DEFAULT_TAB):
+    def leaderboard_page(benchmark_id: str, tab: str = _DEFAULT_TAB):
         """Render a benchmark and open its requested detail tab.
 
         Args:
             benchmark_id: Identifier of the benchmark to display.
             tab: Initial tab key, including supported legacy aliases.
         """
+        if (found := _by_qid(benchmark_id)) is not None:
+            return RedirectResponse(f"/ui/benchmarks/{found}?tab={quote(tab, safe='')}")
+        benchmark_id = int(benchmark_id) if benchmark_id.isdecimal() else -1
         header("/ui/benchmarks", api=f"benchmarks/{benchmark_id}/leaderboard?rank_by={_DEFAULT_RANK_BY}&all_runs=true")
         logged_in = _is_logged_in()
         selected = benchmark_id

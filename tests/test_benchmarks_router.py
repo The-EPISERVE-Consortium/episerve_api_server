@@ -302,3 +302,52 @@ def test_descriptor_download_url_uses_its_own_commit_after_legacy_export(monkeyp
     assert files['input']['url'].endswith('?version=' + 'ab' * 32)
     assert files['reference']['url'].endswith('?version=' + 'ab' * 32)
     assert files['definition']['url'].endswith('/benchmark-definition.json?version=' + 'cd' * 32)
+
+
+BM_QID = "Q1792274309877"
+
+
+@pytest.fixture
+def qid_of_benchmark_3(monkeypatch):
+    manifest = '{"qid": "%s"}' % BM_QID
+    monkeypatch.setattr(router.bstore, "list_materialized",
+                        lambda: [{"id": 1, "materialized": '{"qid": "Q1792271371429"}'}, {"id": 3, "materialized": manifest}])
+
+
+@pytest.mark.parametrize("ref", ["3", BM_QID, BM_QID.lower()])
+def test_a_benchmark_is_found_by_its_number_and_by_its_qid(monkeypatch, qid_of_benchmark_3, ref):
+    seen = []
+    monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: seen.append(bid) or ROW)
+    assert client.get(f"/benchmarks/{ref}").status_code == 200
+    assert seen == [3]
+
+
+@pytest.mark.parametrize("method,suffix,target,kwargs", [
+    ("get", "/run-spec", ("bactions", "run_spec"), {}),
+    ("get", "/leaderboard", ("lactions", "read_leaderboard"), {}),
+    ("patch", "", ("bactions", "update_draft"), {"json": {"name": "x"}}),
+    ("put", "/description", ("bactions", "set_description"), {"json": {"description": "x"}}),
+    ("post", "/check", ("bactions", "check"), {}),
+    ("post", "/finalize", ("bactions", "finalize"), {}),
+    ("post", "/copy", ("bactions", "copy_as_draft"), {}),
+    ("post", "/retire", ("bactions", "retire"), {}),
+    ("post", "/entries", ("lactions", "add_run"), {"json": {"run_qid": "Q10"}}),
+    ("delete", "/entries/9", ("lactions", "remove_entry"), {}),
+])
+def test_every_benchmark_endpoint_takes_the_qid(monkeypatch, qid_of_benchmark_3, method, suffix, target, kwargs):
+    seen = []
+
+    def reached(benchmark_id, *args, **kw):
+        seen.append(benchmark_id)
+        raise actions.NotFound("reached")
+
+    monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: ROW)
+    monkeypatch.setattr(getattr(router, target[0]), target[1], reached)
+    client.request(method.upper(), f"/benchmarks/{BM_QID}{suffix}", headers=AUTH, **kwargs)
+    assert seen == [3]
+
+
+def test_an_unknown_qid_is_404_and_anything_else_is_422(qid_of_benchmark_3):
+    resp = client.get("/benchmarks/Q999/run-spec")
+    assert resp.status_code == 404 and "Q999" in resp.json()["detail"]
+    assert client.get("/benchmarks/flu/run-spec").status_code == 422

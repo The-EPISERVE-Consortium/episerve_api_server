@@ -7,6 +7,7 @@ spec makes model runs read their input at the same commit.
 
 import json
 import logging
+import re
 from io import BytesIO
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -497,6 +498,27 @@ def retire(benchmark_id: int, *, by: User) -> None:
     _require_owner(_row(benchmark_id), by)
     if not store.retire(benchmark_id):
         raise NotFound(f"Benchmark {benchmark_id} is already retired")
+
+
+def resolve_id(ref: str) -> int:
+    """The id of the benchmark a caller named by its number or by its QID.
+
+    Args:
+        ref: The id (``3``) or the QID of the benchmark's generated files (``Q1792274309877``). A draft has no QID.
+
+    Raises:
+        NotFound: No benchmark has this QID.
+        DefinitionError: ``ref`` is neither a number nor a QID.
+    """
+    if re.fullmatch(r"-?[0-9]+", ref):
+        return int(ref)
+    if not re.fullmatch(r"[Qq][0-9]+", ref):
+        raise DefinitionError(f"{ref!r} is neither a benchmark id (like 3) nor a QID (like Q1792274309877).")
+    qid = ref.upper()
+    for row in store.list_materialized():
+        if (materialized_from_row(row) or {}).get("qid") == qid:
+            return row["id"]
+    raise NotFound(f"No benchmark has the QID {qid}. A draft gets its QID when it is finalized.")
 
 
 def get(benchmark_id: int, *, include_draft: bool = False) -> dict:

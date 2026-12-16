@@ -123,6 +123,9 @@ and `<target>_q90` columns; they are shown only when every scored date has both.
 
 ## Endpoints
 
+In the paths below, `{id}` is the benchmark's number (`3`) or, once it is finalized, the QID of its generated files
+(`Q1792274309877`); a draft has no QID yet. The pages under `/ui/benchmarks/` accept both too.
+
 | Endpoint | Needs | Answer | Purpose |
 |---|---|---|---|
 | `GET /benchmarks` | open | 200 | Final benchmarks with entry counts |

@@ -1,7 +1,7 @@
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from app.auth import optional_user, require_right
 from app.users import User
@@ -33,6 +33,19 @@ def _http(exc: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail=str(exc))
     logger.exception("benchmarks request failed")
     return HTTPException(status_code=502, detail="The benchmarks database or data storage is unavailable.")
+
+
+def benchmark_ref(
+    benchmark_id: str = Path(description="The benchmark's id (`3`) or, once it is final, its QID (`Q1792274309877`)"),
+) -> int:
+    """The id of the benchmark named in the path, which may be its id or its QID."""
+    try:
+        return bactions.resolve_id(benchmark_id)
+    except Exception as e:
+        raise _http(e)
+
+
+BenchmarkId = Annotated[int, Depends(benchmark_ref)]
 
 
 def _iso(value) -> str | None:
@@ -113,7 +126,7 @@ def list_drafts():
 
 
 @router.get("/{benchmark_id}", response_model=BenchmarkOut)
-def get_benchmark(benchmark_id: int, user=Depends(optional_user)):
+def get_benchmark(benchmark_id: BenchmarkId, user=Depends(optional_user)):
     """One benchmark; a draft is visible only to users with the benchmarks right."""
     try:
         return _benchmark_out(bactions.get(benchmark_id, include_draft=bool(user and user.can("benchmarks"))))
@@ -122,7 +135,7 @@ def get_benchmark(benchmark_id: int, user=Depends(optional_user)):
 
 
 @router.get("/{benchmark_id}/run-spec", response_model=RunSpecOut, response_model_exclude_none=True)
-def get_run_spec(benchmark_id: int):
+def get_run_spec(benchmark_id: BenchmarkId):
     """Everything needed to run a model on a final benchmark."""
     try:
         return bactions.run_spec(benchmark_id)
@@ -132,7 +145,7 @@ def get_run_spec(benchmark_id: int):
 
 @router.get("/{benchmark_id}/leaderboard", response_model=BenchmarkLeaderboardOut)
 def get_leaderboard(
-    benchmark_id: int,
+    benchmark_id: BenchmarkId,
     rank_by: Literal["mae", "rmse", "coverage", "interval_score"] = "mae",
     all_runs: bool = Query(False, description="Show every entry instead of the best entry per model"),
 ):
@@ -178,7 +191,7 @@ def create_benchmark(request: BenchmarkCreate, user: User = Depends(require_righ
 
 
 @router.patch("/{benchmark_id}", response_model=BenchmarkOut)
-def update_benchmark(benchmark_id: int, request: BenchmarkPatch, user: User = Depends(require_right("benchmarks"))):
+def update_benchmark(benchmark_id: BenchmarkId, request: BenchmarkPatch, user: User = Depends(require_right("benchmarks"))):
     """Change fields of a draft (only the fields sent; null clears an optional field); only its creator or an admin."""
     try:
         bactions.update_draft(benchmark_id, by=user, **_patch_fields(request))
@@ -188,7 +201,7 @@ def update_benchmark(benchmark_id: int, request: BenchmarkPatch, user: User = De
 
 
 @router.put("/{benchmark_id}/description", response_model=BenchmarkOut, dependencies=[Depends(require_right("admin"))])
-def set_description(benchmark_id: int, request: DescriptionIn):
+def set_description(benchmark_id: BenchmarkId, request: DescriptionIn):
     """Change the description of a benchmark in any state (admins only; empty clears it)."""
     try:
         bactions.set_description(benchmark_id, request.description)
@@ -198,7 +211,7 @@ def set_description(benchmark_id: int, request: DescriptionIn):
 
 
 @router.post("/{benchmark_id}/check", response_model=CheckReportOut, dependencies=[Depends(require_right("benchmarks"))])
-def check_benchmark(benchmark_id: int):
+def check_benchmark(benchmark_id: BenchmarkId):
     """Check a draft against the current data without changing it."""
     try:
         report = bactions.check(benchmark_id)
@@ -214,7 +227,7 @@ def check_benchmark(benchmark_id: int):
 
 
 @router.post("/{benchmark_id}/finalize", response_model=BenchmarkOut)
-def finalize_benchmark(benchmark_id: int, user: User = Depends(require_right("benchmarks"))):
+def finalize_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
     """Pin a draft to the current data and make it final (only its creator may)."""
     try:
         bactions.finalize(benchmark_id, by=user)
@@ -224,7 +237,7 @@ def finalize_benchmark(benchmark_id: int, user: User = Depends(require_right("be
 
 
 @router.post("/{benchmark_id}/copy", response_model=BenchmarkOut, status_code=201)
-def copy_benchmark(benchmark_id: int, user: User = Depends(require_right("benchmarks"))):
+def copy_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
     """Copy a benchmark as a new draft (the copy belongs to the user who made it)."""
     try:
         return _benchmark_out(bactions.get(bactions.copy_as_draft(benchmark_id, user.id), include_draft=True))
@@ -234,7 +247,7 @@ def copy_benchmark(benchmark_id: int, user: User = Depends(require_right("benchm
 
 @router.post("/{benchmark_id}/entries", response_model=EntryCreated, status_code=201,
              dependencies=[Depends(require_right("admin"))])
-def add_entry(benchmark_id: int, request: EntryCreate):
+def add_entry(benchmark_id: BenchmarkId, request: EntryCreate):
     """Score a model run against the benchmark and store the result (admins only)."""
     try:
         return EntryCreated(entry_id=lactions.add_run(benchmark_id, request.run_qid))
@@ -243,7 +256,7 @@ def add_entry(benchmark_id: int, request: EntryCreate):
 
 
 @router.delete("/{benchmark_id}/entries/{entry_id}", status_code=204, dependencies=[Depends(require_right("admin"))])
-def remove_entry(benchmark_id: int, entry_id: int):
+def remove_entry(benchmark_id: BenchmarkId, entry_id: int):
     """Remove an entry (soft); add the run again to recompute it (admins only)."""
     try:
         lactions.remove_entry(benchmark_id, entry_id)
@@ -253,7 +266,7 @@ def remove_entry(benchmark_id: int, entry_id: int):
 
 
 @router.post("/{benchmark_id}/retire", status_code=204)
-def retire_benchmark(benchmark_id: int, user: User = Depends(require_right("benchmarks"))):
+def retire_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
     """Hide a benchmark from the list (only its creator or an admin)."""
     try:
         bactions.retire(benchmark_id, by=user)
