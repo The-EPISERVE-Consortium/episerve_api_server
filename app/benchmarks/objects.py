@@ -29,6 +29,7 @@ from lakefs.exceptions import NotFoundException
 from app import users
 from app.benchmarks import descriptor, fdo
 from app.benchmarks.definition import _materialized_column, covariates_from_row
+from app.benchmarks.errors import InvalidDraft, MalformedObject, MissingObject
 from app.clients import lakefs as lakefs_client
 from app.config import settings
 from app.pathogen_cards.store import Pending  # noqa: F401 (re-exported)
@@ -125,18 +126,18 @@ def draft_files(qid: str, row: dict, *, owner: str | None = None) -> dict[str, b
         owner: The owner's pseudonym; default :func:`owner_of` the row.
 
     Raises:
-        ValueError: The draft has no owner (``created_by``), or a file would not meet its spec.
+        InvalidDraft: The draft has no owner (``created_by``), or a file would not meet its spec.
     """
     owner = owner or owner_of(row)
     if owner is None:
-        raise ValueError("A draft in lakeFS needs an owner (the user who created it).")
+        raise InvalidDraft("A draft in lakeFS needs an owner (the user who created it).")
     qid = qid.upper()
     definition = descriptor.build_draft(row)
     errors = descriptor.spec_errors(json.loads(definition))
     record = _draft_fdo(qid, row, owner)
     errors += _spec_errors(record)
     if errors:
-        raise ValueError("The draft does not meet its spec: " + "; ".join(errors))
+        raise InvalidDraft("The draft does not meet its spec: " + "; ".join(errors))
     fdo_path, definition_path = paths(qid)
     return {fdo_path: _fdo_bytes(record), definition_path: definition}
 
@@ -214,20 +215,20 @@ def update_profile(qid: str, *, message: str | None = None, metadata: dict[str, 
         The commit id.
 
     Raises:
-        LookupError: The object has no FDO at the head of the branch.
-        ValueError: The changed FDO would not meet its spec.
+        MissingObject: The object has no FDO at the head of the branch.
+        MalformedObject: The changed FDO would not meet its spec.
     """
     qid = qid.upper()
     with lock:
         head, record, _ = read_head(qid)
         if record is None:
-            raise LookupError(f"Benchmark object {qid} is not in lakeFS.")
+            raise MissingObject(f"Benchmark object {qid} is not in lakeFS.")
         profile = record.setdefault("profile", {}).setdefault("episerveBenchmark", {})
         if all(key in profile and profile[key] == value for key, value in fields.items()):
             return head
         profile.update(fields)
         errors = _spec_errors(record)
         if errors:
-            raise ValueError("The changed record does not meet its spec: " + "; ".join(errors))
+            raise MalformedObject("The changed record does not meet its spec: " + "; ".join(errors))
         return commit(qid, {fdo.fdo_path(qid): _fdo_bytes(record)},
                       message or f"{qid}: set " + ", ".join(sorted(fields)), metadata=metadata)

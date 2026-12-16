@@ -89,7 +89,9 @@ at finalization.
 
 1. Enumerate generated FDO objects and their historical versions in the
    `benchmarks` repository. Find their `benchmark-definition.json` components.
-   Keep each component's **exact containing commit**.
+   Keep each component's **exact containing commit**. A `benchmark-definition.json`
+   with `"state": "draft"` is the definition of a draft, not a frozen one: skip it
+   (`rebuild_row` rejects it).
 2. Verify descriptor bytes against the checksum in that FDO version. Verify the
    input/reference bytes against the checksums in `generated_files`, using the
    explicit data commit or the descriptor's containing commit when implicit.

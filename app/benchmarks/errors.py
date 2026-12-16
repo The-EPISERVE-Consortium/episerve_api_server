@@ -15,3 +15,15 @@ class Forbidden(Exception):
 
 class NotDraft(Conflict):
     """The benchmark is final or retired and cannot be changed."""
+
+
+class InvalidDraft(ValueError):
+    """The content of a draft cannot be written as an object (it does not meet its spec, or has no owner)."""
+
+
+class MalformedObject(Conflict, ValueError):
+    """A file stored for a benchmark object is not what it should be; it is left as it is."""
+
+
+class MissingObject(Conflict, LookupError):
+    """The benchmark's object is not in lakeFS."""

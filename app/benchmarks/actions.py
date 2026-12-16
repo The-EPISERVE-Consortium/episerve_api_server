@@ -229,11 +229,14 @@ def _update_draft(benchmark_id: int, by: User, fields: dict) -> None:
     for covariate in merged.covariates:
         _dataset(covariate.dataset_qid)
     qid = draft_qid_from_row(row)
+    if qid is not None:
+        _refuse_if_final_object(benchmark_id, qid)
+    if (name.strip(), description, merged) == (row["name"], row["description"], current):
+        return                  # nothing changed: no new public version, no write, no sync
     if qid is None:             # a private draft (made before drafts were objects) stays private
         if not store.update_draft(benchmark_id, name.strip(), description, merged):
             raise NotFound(f"Benchmark {benchmark_id} not found")
         return
-    _refuse_if_final_object(benchmark_id, qid)
     meta = _commit_metadata(by.id, "edit")
     objects.commit(qid, objects.draft_files(qid, _draft_view(row, name.strip(), description, merged)),
                    f"{qid}: edit draft", metadata=meta)
@@ -751,6 +754,8 @@ def set_description(benchmark_id: int, description: str | None) -> None:
             committed = True
         elif draft_qid and store.state(row) == "draft":
             _refuse_if_final_object(benchmark_id, draft_qid)
+            if description == row["description"]:
+                return
             objects.commit(draft_qid, objects.draft_files(draft_qid, {**row, "description": description}),
                            f"{draft_qid}: set the description of draft {benchmark_id}", metadata=meta)
             committed = True
@@ -768,13 +773,12 @@ def retire(benchmark_id: int, *, by: User) -> None:
         Forbidden: ``by`` is neither the creator nor an admin.
         NotFound: Unknown or already retired.
     """
-    row = _row(benchmark_id)
-    _require_owner(row, by)
-    if store.state(row) == "draft" and draft_qid_from_row(row):
-        delete_draft(benchmark_id, by=by)
-        return
     with objects.lock:      # lakeFS first: a failed database write leaves a retired object, which a retry keeps
-        row = _row(benchmark_id)
+        row = _row(benchmark_id)      # read under the lock: a publish meanwhile makes this a deletion
+        _require_owner(row, by)
+        if store.state(row) == "draft" and draft_qid_from_row(row):
+            delete_draft(benchmark_id, by=by)
+            return
         if row.get("retired_at"):
             raise NotFound(f"Benchmark {benchmark_id} is already retired")
         qid = _final_qid(row)

@@ -429,3 +429,53 @@ def test_copy_of_a_private_draft_is_409(monkeypatch):
     monkeypatch.setattr(router.bstore, "get", lambda bid: {**DRAFT, "materialized": None} if bid == 4 else None)
     resp = client.post("/benchmarks/4/copy", headers=AUTH)
     assert resp.status_code == 409 and "publish" in resp.json()["detail"].lower()
+
+
+# --- errors about stored content are no outage ---
+
+def test_a_draft_that_fails_its_spec_is_422_with_the_reason(monkeypatch):
+    """Through the real actions: publishing an old private draft whose content the spec rejects."""
+    from app.benchmarks import descriptor, objects
+
+    row = {**DRAFT, "materialized": None, "created_by": ADMIN.id}
+    monkeypatch.setattr(router.bstore, "get", lambda bid: dict(row) if bid == 4 else None)
+    monkeypatch.setattr(router.bactions, "_free_qid", lambda: DRAFT_QID)
+    monkeypatch.setattr(descriptor, "spec_errors", lambda document: ["benchmark.name: too long"])
+    monkeypatch.setattr(objects, "commit", lambda *a, **kw: pytest.fail("nothing may be committed"))
+    resp = client.post("/benchmarks/4/publish", headers=AUTH)
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "The draft does not meet its spec: benchmark.name: too long"
+
+
+def test_a_malformed_leaderboard_file_is_409_with_the_reason(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.benchmarks import objects
+    from app.leaderboard import membership
+
+    monkeypatch.setattr(objects, "_branch", lambda: SimpleNamespace(head=SimpleNamespace(id="ab" * 32)))
+    monkeypatch.setattr(lakefs_client, "read_benchmark_leaderboard", lambda commit, qid: b"not json")
+    monkeypatch.setattr(router.lactions, "add_run", lambda bid, qid, by: membership.add(BM_QID, qid, by.id))
+    resp = client.post("/benchmarks/3/entries", json={"run_qid": "Q10"}, headers=AUTH)
+    assert resp.status_code == 409 and "is not a leaderboard file" in resp.json()["detail"]
+
+
+def test_a_missing_benchmark_object_is_409_with_the_reason(monkeypatch):
+    from app.benchmarks import objects
+
+    monkeypatch.setattr(objects, "read_head", lambda qid: ("ab" * 32, None, None))
+    monkeypatch.setattr(router.bactions, "set_description",
+                        lambda bid, text: objects.update_profile(BM_QID, description=text))
+    resp = client.put("/benchmarks/3/description", json={"description": "x"}, headers=AUTH)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == f"Benchmark object {BM_QID} is not in lakeFS."
+
+
+@pytest.mark.parametrize("error", [ValueError("internal detail"), LookupError("internal detail"), KeyError("x")])
+def test_other_value_and_lookup_errors_stay_502(monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(router.bactions, "publish_draft", fail)
+    resp = client.post("/benchmarks/4/publish", headers=AUTH)
+    assert resp.status_code == 502 and "internal detail" not in resp.text

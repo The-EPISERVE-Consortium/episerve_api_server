@@ -14,6 +14,7 @@ import json
 from datetime import datetime, timezone
 
 from app.benchmarks import objects
+from app.benchmarks.errors import MalformedObject
 from app.benchmarks.fdo import shard
 from app.clients import lakefs as lakefs_client
 
@@ -29,7 +30,7 @@ def _read(qid: str) -> tuple[str, list[dict]]:
     """The head commit of the branch and the runs recorded at it (none when there is no file).
 
     Raises:
-        ValueError: The file is not a leaderboard file of this object; it is left as it is.
+        MalformedObject: The file is not a leaderboard file of this object; it is left as it is.
     """
     head = objects._branch().head.id
     data = lakefs_client.read_benchmark_leaderboard(head, qid)
@@ -43,7 +44,7 @@ def _read(qid: str) -> tuple[str, list[dict]]:
     except (ValueError, TypeError, KeyError):
         ok = False
     if not ok:
-        raise ValueError(f"{path(qid)} is not a leaderboard file (schema_version {SCHEMA_VERSION}) of {qid}.")
+        raise MalformedObject(f"{path(qid)} is not a leaderboard file (schema_version {SCHEMA_VERSION}) of {qid}.")
     return head, runs
 
 
@@ -69,7 +70,7 @@ def add(qid: str, run_qid: str, by: int | None) -> str:
         The head commit; when the run is recorded already, nothing is written and its entry stays as it is.
 
     Raises:
-        ValueError: The existing file is not a leaderboard file of this object.
+        MalformedObject: The existing file is not a leaderboard file of this object.
         objects.Pending: The branch holds uncommitted changes.
     """
     qid = qid.upper()
@@ -94,7 +95,7 @@ def remove(qid: str, run_qid: str, *, by: int | None = None) -> str:
         The head commit; when the run is not recorded, nothing is written.
 
     Raises:
-        ValueError: The existing file is not a leaderboard file of this object.
+        MalformedObject: The existing file is not a leaderboard file of this object.
         objects.Pending: The branch holds uncommitted changes.
     """
     qid = qid.upper()

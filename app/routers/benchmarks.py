@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from app.auth import optional_user, require_right
 from app.users import User
 from app.benchmarks import actions as bactions, objects as bobjects, store as bstore
+from app.benchmarks.errors import InvalidDraft
 from app.benchmarks.definition import (
     DefinitionError, covariates_from_row, draft_qid_from_row, filters_from_row, materialized_from_row, object_url,
 )
@@ -29,7 +30,7 @@ def _http(exc: Exception) -> HTTPException:
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, (bactions.Conflict, lactions.Conflict, bobjects.Pending)):
         return HTTPException(status_code=409, detail=str(exc))
-    if isinstance(exc, (LoadError, NotScorable, DefinitionError)):
+    if isinstance(exc, (LoadError, NotScorable, DefinitionError, InvalidDraft)):
         return HTTPException(status_code=422, detail=str(exc))
     logger.exception("benchmarks request failed")
     return HTTPException(status_code=502, detail="The benchmarks database or data storage is unavailable.")

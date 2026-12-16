@@ -524,6 +524,7 @@ def test_create_and_update_a_draft_with_covariates(world):
     assert [(c.name, c.dataset_qid, c.columns, c.aggregation) for c in cov] == [("wetter", "Q2", ("temp",), "mean")]
     actions.update_draft(3, by=CREATOR, covariates=[{**COVARIATES[0], "name": "w2", "columns": "temp, rain"}])
     assert world["log"]["updated"][0][3].covariates[0].columns == ("temp", "rain")
+    world["state"]["row"] = _row(covariates=json.dumps(COVARIATES))      # as the update left it
     actions.update_draft(3, by=CREATOR, covariates=None)
     assert world["log"]["updated"][1][3].covariates == ()
     with pytest.raises(actions.NotFound):
@@ -1138,3 +1139,98 @@ def test_a_half_finalized_object_is_not_overwritten_by_draft_writes(world, monke
         change()
     assert world["state"]["repo"] == final and len(world["log"]["commits"]) == 1
     assert world["log"]["updated"] == [] and world["log"]["retired"] == [] and described == []
+
+
+# --- saving a draft without changing anything ---
+
+def _stored():
+    return _published(description="weekly", covariates=json.dumps(COVARIATES),
+                      history_start=date(2025, 10, 8), history_end=date(2026, 3, 25))
+
+
+def _form(**changes):
+    """What the designer sends on Save or Check: every field, as ``_stored`` has it."""
+    fields = dict(name="Flu", description="weekly", dataset_qid="Q1", target_column="v", date_column="datum",
+                  test_start=date(2026, 4, 1), test_end=date(2026, 9, 30), filters=(("typ", "Influenza A+B"),),
+                  covariates=[dict(c) for c in COVARIATES], history_start=date(2025, 10, 8),
+                  history_end=date(2026, 3, 25), input_filename="input.parquet")
+    return {**fields, **changes}
+
+
+@pytest.mark.parametrize("fields", [_form(), {}, {"name": " Flu "}], ids=["whole form", "no fields", "padded name"])
+def test_unchanged_save_of_a_published_draft_writes_nothing(world, fields):
+    world["state"]["row"] = _stored()
+    actions.update_draft(3, by=OWNER, **fields)
+    assert world["log"]["commits"] == [] and world["log"]["updated"] == [] and world["log"]["syncs"] == []
+
+
+def test_unchanged_save_of_a_private_draft_writes_nothing(world):
+    actions.update_draft(3, by=CREATOR, name="Flu")
+    assert world["log"]["updated"] == []
+
+
+@pytest.mark.parametrize("change", [
+    {"name": "Other"}, {"description": "daily"}, {"description": None},
+    {"filters": (("typ", "RSV"),)}, {"filters": ()},
+    {"covariates": []}, {"covariates": [{**COVARIATES[0], "aggregation": "sum"}]},
+    {"covariates": [{**COVARIATES[0], "filters": [("day", "x")]}]},
+    {"test_start": date(2026, 4, 2)}, {"test_end": date(2026, 9, 29)},
+    {"history_start": date(2025, 10, 15)}, {"history_start": None},
+    {"history_end": date(2026, 3, 18)}, {"history_end": None},
+    {"input_filename": "other.parquet"}, {"dataset_qid": "Q2"},
+    {"target_column": "w"}, {"date_column": "day2"},
+], ids=str)
+def test_every_kind_of_change_to_a_published_draft_is_committed(world, change):
+    world["state"]["row"] = _stored()
+    actions.update_draft(3, by=OWNER, **_form(**change))
+    assert len(world["log"]["commits"]) == 1 and len(world["log"]["updated"]) == 1 and world["log"]["syncs"] == [1]
+
+
+def test_unchanged_save_still_checks_permission_and_state(world):
+    world["state"]["row"] = _stored()
+    with pytest.raises(actions.Forbidden):
+        actions.update_draft(3, by=OTHER, **_form())
+    world["state"]["row"] = _final()
+    with pytest.raises(actions.NotDraft):
+        actions.update_draft(3, by=CREATOR, name="Flu")
+
+
+@pytest.mark.parametrize("change", [
+    lambda: actions.update_draft(3, by=OWNER, name="Flu"),
+    lambda: actions.set_description(3, None),
+], ids=["save", "description"])
+def test_unchanged_writes_to_a_half_finalized_draft_are_still_refused(world, monkeypatch, described, change):
+    final = _half_finalized(world, monkeypatch)
+    with pytest.raises(actions.Conflict, match=r"finalize it again"):
+        change()
+    assert world["state"]["repo"] == final and len(world["log"]["commits"]) == 1 and described == []
+
+
+@pytest.mark.parametrize("stored,given", [("weekly", "  weekly "), (None, ""), (None, None)])
+def test_unchanged_description_of_a_published_draft_writes_nothing(world, described, stored, given):
+    world["state"]["row"] = _published(description=stored)
+    actions.set_description(3, given)
+    assert world["log"]["commits"] == [] and world["log"]["syncs"] == [] and described == []
+
+
+# --- retiring while the draft is being published ---
+
+def test_retire_reads_the_row_under_the_lock_so_a_draft_published_meanwhile_is_deleted(world, monkeypatch):
+    inner = actions.objects.lock
+
+    class PublishedWhileWaiting:
+        """The object lock; a concurrent publish holds it first and has finished when it is acquired."""
+
+        def __enter__(self):
+            inner.acquire()
+            world["state"]["row"] = _published()
+
+        def __exit__(self, *exc):
+            inner.release()
+
+    world["state"]["row"] = _row(created_by=16, materialized=None)
+    monkeypatch.setattr(actions.objects, "lock", PublishedWhileWaiting())
+    actions.retire(3, by=OWNER)
+    (commit,) = world["log"]["commits"]
+    assert sorted(commit["delete"]) == sorted([fdo_path(DRAFT_QID), component_path(DRAFT_QID, DEFINITION)])
+    assert world["log"]["retired"] == [3] and world["log"]["syncs"] == [1]
