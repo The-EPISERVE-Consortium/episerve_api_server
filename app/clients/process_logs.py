@@ -17,7 +17,7 @@ def list_recent(level: str | None = None, limit: int = 50, offset: int = 0) -> l
         database=settings.process_logs_db,
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=3,
+        connect_timeout=3, read_timeout=5,
     )
     try:
         with conn.cursor() as cur:
@@ -34,7 +34,7 @@ def count(level: str | None = None) -> int:
     """Count records matching the selected severity."""
     conn = pymysql.connect(host=settings.mariadb_host, user=settings.process_logs_user,
                            password=settings.process_logs_password, database=settings.process_logs_db,
-                           charset="utf8mb4", connect_timeout=3)
+                           charset="utf8mb4", connect_timeout=3, read_timeout=5)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS n FROM process_logs" + (" WHERE level = %s" if level else ""),
