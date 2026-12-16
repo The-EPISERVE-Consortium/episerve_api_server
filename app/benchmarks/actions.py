@@ -256,7 +256,7 @@ def _refuse_if_final_object(benchmark_id: int, qid: str) -> None:
     _, record, _ = objects.read_head(qid)
     if ((record or {}).get("profile") or {}).get("episerveBenchmark", {}).get("status") == "final":
         raise Conflict(f"The finalization of benchmark {benchmark_id} is not complete (its object {qid} is final "
-                       "already); finalize it again to complete it.")
+                       f"already); finalize it again with POST /benchmarks/{benchmark_id}/finalize to complete it.")
 
 
 def _restore(qid: str, row: dict, by: User) -> None:

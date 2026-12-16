@@ -29,8 +29,10 @@ row and descriptor use the same finalization timestamp.
 
 If the finalization committed to lakeFS but the database write failed, the object is final
 (`status: final`) and the row is still a draft. Edits and deletion of the draft are refused.
-**Finalize the benchmark again** to complete it: the row is filled in from the frozen definition
-at the head of the object, and nothing is evaluated or written to lakeFS again.
+To complete it, **finalize the benchmark again with `POST /benchmarks/{id}/finalize`** (as the
+draft's creator). This needs the API: the designer enables **Finalize** only after a check, and
+the check saves the draft first, which is refused here. The row is filled in from the frozen
+definition at the head of the object, and nothing is evaluated or written to lakeFS again.
 
 If finalizing again keeps failing, recovery is manual. Read the error and the API server log,
 compare the row with the object's `benchmark-definition.json`, and correct the cause (for

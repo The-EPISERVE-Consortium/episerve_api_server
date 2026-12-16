@@ -1134,7 +1134,7 @@ def _half_finalized(world, monkeypatch):
 ])
 def test_a_half_finalized_object_is_not_overwritten_by_draft_writes(world, monkeypatch, described, change):
     final = _half_finalized(world, monkeypatch)
-    with pytest.raises(actions.Conflict, match="finalize it again"):
+    with pytest.raises(actions.Conflict, match=r"finalize it again with POST /benchmarks/3/finalize"):
         change()
     assert world["state"]["repo"] == final and len(world["log"]["commits"]) == 1
     assert world["log"]["updated"] == [] and world["log"]["retired"] == [] and described == []

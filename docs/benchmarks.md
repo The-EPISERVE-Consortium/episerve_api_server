@@ -172,7 +172,7 @@ Errors:
   (`GET /benchmarks/{id}` and `/leaderboard` still answer `200` for a retired benchmark);
 - `409`: changing, checking or finalizing a benchmark that is not a draft; copying a private
   draft; publishing a draft that is public already; deleting a benchmark that was finalized;
-  changing or deleting a draft whose finalization is not complete (finalize it again);
+  changing or deleting a draft whose finalization is not complete (finalize it again with `POST /benchmarks/{id}/finalize`);
   uncommitted changes on the `benchmarks` branch; a run that is already on the board;
 - `422`: invalid input, a check with problems on finalize, or a run that cannot be scored (reason
   in `detail`);
