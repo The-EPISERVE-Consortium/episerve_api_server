@@ -13,6 +13,7 @@ NAV_ITEMS = [
     ("Model Runs",      "/ui/model-runs"),
     ("Benchmarks",      "/ui/benchmarks"),
     ("AI Blackboard",   "/ui/blackboard"),
+    ("Logs",            "/ui/logs"),
     ("Run Workflow",        "/ui/run_workflow/1"),
     ("Run Workflow Simple", "/ui/trigger"),
 ]

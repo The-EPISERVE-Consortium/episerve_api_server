@@ -11,6 +11,7 @@ from app.ui.trigger_page import register_trigger_page
 from app.ui.workflow.pages import register_workflow_pages
 from app.ui.benchmarks_page import register_benchmarks_page
 from app.ui.leaderboard_page import register_leaderboard_page
+from app.ui.logs_page import register_logs_page
 
 
 def register_pages() -> None:
@@ -29,3 +30,4 @@ def register_pages() -> None:
     register_workflow_pages()
     register_benchmarks_page()
     register_leaderboard_page()
+    register_logs_page()
