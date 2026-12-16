@@ -77,7 +77,7 @@ def test_an_unknown_keyword_filter_is_refused(catalog):
 
 def test_the_vocabulary_is_public():
     body = client.get("/publications/keywords").json()
-    assert len(body) == 10 and {"id", "label", "synonyms", "broader"} <= set(body[0])
+    assert len(body) == 11 and {"id", "label", "synonyms", "broader"} <= set(body[0])
 
 
 def test_one_publication_with_its_record(catalog, monkeypatch):
