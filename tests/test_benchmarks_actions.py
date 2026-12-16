@@ -69,12 +69,6 @@ def world(monkeypatch):
 
     monkeypatch.setattr(actions.lakefs_client, "read_processed_component", read)
     log["written"] = []
-
-    def write(files, message):
-        log["written"].append((files, message))
-        return "main", "ee" * 32
-
-    monkeypatch.setattr(actions.lakefs_client, "write_benchmark_objects", write)
     monkeypatch.setattr(actions.store, "get", lambda bid: dict(state["row"]) if bid == 3 else None)
     log["qids"], log["commits"], log["syncs"], log["draft_qids"] = [], [], [], []
 
@@ -90,14 +84,30 @@ def world(monkeypatch):
     monkeypatch.setattr(actions.fdo, "mint_qid", lambda: next(minted))
     monkeypatch.setattr(actions.lakefs_client, "benchmark_qid_taken", lambda qid: False)
 
+    state["repo"], state["head"] = {}, "00" * 32     # the benchmarks branch: path -> bytes, and its head commit
+
     def commit(qid, files, message, *, delete=(), metadata=None):
         if state.get("commit_fails"):
             raise RuntimeError("lakeFS down")
         log["commits"].append({"qid": qid, "files": dict(files), "message": message, "delete": list(delete),
                                "metadata": dict(metadata or {})})
-        return f"{len(log['commits']):02d}" * 32
+        if files:
+            log["written"].append((dict(files), message))
+        state["repo"].update(files)
+        for path in delete:
+            state["repo"].pop(path, None)
+        state["head"] = f"{len(log['commits']):02d}" * 32
+        return state["head"]
+
+    def read_head(qid):
+        record = state["repo"].get(actions.fdo.fdo_path(qid))
+        return (state["head"], json.loads(record) if record is not None else None,
+                state["repo"].get(actions.fdo.component_path(qid, "benchmark-definition.json")))
 
     monkeypatch.setattr(actions.objects, "commit", commit)
+    monkeypatch.setattr(actions.objects, "read_head", read_head)
+    monkeypatch.setattr(actions.lakefs_client, "read_benchmark_component",
+                        lambda commit, qid, name, max_bytes: state["repo"][actions.fdo.component_path(qid, name)])
     monkeypatch.setattr(actions.prefect_client, "trigger_benchmark_sync", lambda: log["syncs"].append(1) or {})
     monkeypatch.setattr(actions.settings, "prefect_api_url", "http://prefect.test/api")
 
@@ -200,7 +210,7 @@ def test_finalize_pins_the_commit_read_during_the_check(world):
                                "finalized_at": kw["finalized_at"]}
     manifest = kw["materialized"]
     assert manifest["input"]["columns"] == ["datum", "v"] and manifest["reference"]["rows"] == 27
-    assert manifest["commit"] == "ee" * 32
+    assert manifest["commit"] == world["state"]["head"]
     assert "target_preview" not in manifest
     assert kw["target_preview"]["input_points"] == 26
     assert kw["target_preview"]["reference_points"] == 27
@@ -460,7 +470,7 @@ def test_finalize_stores_data_and_definition_in_one_fdo_commit(world):
     files, _ = world["log"]["written"][0]
     _, kw = world["log"]["finalized"][0]
     manifest = kw["materialized"]
-    assert manifest["version"] == 3 and manifest["repo"] == "benchmarks" and manifest["commit"] == "ee" * 32
+    assert manifest["version"] == 3 and manifest["repo"] == "benchmarks" and manifest["commit"] == world["state"]["head"]
     qid = manifest["qid"]
     assert manifest["input"]["qid"] == manifest["reference"]["qid"] == qid       # one object, two components
     assert manifest["input"]["columns"] == ["datum", "v", "wetter__temp"]
@@ -492,12 +502,10 @@ def test_a_restricted_source_dataset_blocks_the_benchmark(world, monkeypatch):
 
 
 def test_nothing_is_stored_when_the_covariates_cannot_be_built(world, monkeypatch):
-    monkeypatch.setattr(actions.lakefs_client, "write_benchmark_objects",
-                        lambda *a: (_ for _ in ()).throw(AssertionError("must not write")))
     world["state"]["row"] = _row(covariates=json.dumps([{**COVARIATES[0], "columns": ["nope"]}]))
     with pytest.raises(LoadError, match="no column 'nope'"):
         actions.finalize(3, by=CREATOR)
-    assert world["log"]["finalized"] == []
+    assert world["log"]["finalized"] == [] and world["log"]["commits"] == []
 
 
 def test_run_spec_of_a_benchmark_with_covariates_points_at_the_generated_file_and_needs_no_sql(world):
@@ -855,3 +863,278 @@ def test_restore_of_a_creatorless_draft_keeps_its_owner(world):
         actions.update_draft(3, by=ADMIN_USER, name="Renamed")
     restored = json.loads(world["log"]["commits"][1]["files"][fdo_path("Q1792200000555")])
     assert restored["profile"]["episerveBenchmark"]["owner"] == "episerve_user_9"
+
+
+# --- Task 5: finalize, retire and describe on the benchmark's own object ---------------------------------------
+
+DRAFT_QID = "Q1792200000555"
+
+
+def _seed_draft_object(world, row):
+    """Put the draft object of ``row`` at the head of the fake branch, as creating or editing it left it."""
+    world["state"]["repo"].update(actions.objects.draft_files(DRAFT_QID, row))
+
+
+def _finalize_published(world, **kw):
+    world["state"]["row"] = _published(**kw)
+    _seed_draft_object(world, world["state"]["row"])
+    actions.finalize(3, by=OWNER)
+    return world["log"]["finalized"][-1][1]["materialized"]
+
+
+def test_finalize_keeps_draft_qid(world, monkeypatch):
+    monkeypatch.setattr(actions, "_free_qid", lambda *a: (_ for _ in ()).throw(AssertionError("no new QID")))
+    manifest = _finalize_published(world)
+    assert manifest["qid"] == manifest["input"]["qid"] == manifest["reference"]["qid"] == DRAFT_QID
+    (commit,) = world["log"]["commits"]
+    assert commit["qid"] == DRAFT_QID and commit["delete"] == []
+    assert set(commit["files"]) == {fdo_path(DRAFT_QID), *(component_path(DRAFT_QID, c) for c in (
+        "input.parquet", "reference.parquet", DEFINITION))}
+    assert json.loads(world["state"]["repo"][component_path(DRAFT_QID, DEFINITION)]).get("state") != "draft"
+    assert manifest["commit"] == world["state"]["head"] and world["log"]["syncs"] == [1]
+    assert commit["metadata"] == {"operation": "finalize", "episerve_user": "episerve_user_16",
+                                  "episerve_user_id": "16"}
+
+
+def test_finalize_private_draft_mints_qid(world):
+    world["state"]["row"] = _row(materialized=None)
+    actions.finalize(3, by=CREATOR)
+    manifest = world["log"]["finalized"][0][1]["materialized"]
+    assert manifest["qid"] == "Q1792300000001"                    # the first QID the fixture mints
+    assert world["log"]["commits"][0]["qid"] == "Q1792300000001"
+
+
+def test_finalized_fdo(world):
+    from episerve_specs import validate
+
+    manifest = _finalize_published(world, description="weekly flu")
+    record = json.loads(world["state"]["repo"][fdo_path(DRAFT_QID)])
+    assert record["@id"] == DRAFT_QID and record["kernel"]["immutable"] is True
+    info = record["profile"]["episerveBenchmark"]
+    assert info["status"] == "final" and info["owner"] == "episerve_user_16"
+    assert info["name"] == "Flu" and info["description"] == "weekly flu" and info["id"] == 3
+    assert info["files"]["definition"]["sha256"] == manifest["definition"]["sha256"]
+    result = validate(record, spec="fdo")
+    assert result.valid and not result.warnings, [str(i) for i in result.issues]
+    commit = world["log"]["commits"][0]
+    committed = b"".join(commit["files"].values()) + commit["message"].encode() + \
+        json.dumps(commit["metadata"]).encode()
+    for secret in (OWNER.name, OWNER.email, "owner.person"):
+        assert secret.encode() not in committed
+
+
+def test_finalize_refused_if_object_changed_since_check(world):
+    world["state"]["row"] = _published()
+    _seed_draft_object(world, _published(test_end=date(2026, 8, 31)))       # the object has another definition
+    before = dict(world["state"]["repo"])
+    with pytest.raises(actions.Conflict, match="definition"):
+        actions.finalize(3, by=OWNER)
+    assert world["log"]["commits"] == [] and world["log"]["finalized"] == []
+    assert world["state"]["repo"] == before
+
+
+def test_finalize_holds_the_object_lock_for_the_commit_and_the_database_write(world, monkeypatch):
+    held = []
+    commit = actions.objects.commit
+    monkeypatch.setattr(actions.objects, "commit",
+                        lambda *a, **kw: held.append(actions.objects.lock._is_owned()) or commit(*a, **kw))
+    monkeypatch.setattr(actions.store, "finalize",
+                        lambda bid, **kw: held.append(actions.objects.lock._is_owned()) or True)
+    world["state"]["row"] = _published()
+    _seed_draft_object(world, world["state"]["row"])
+    actions.finalize(3, by=OWNER)
+    assert held == [True, True] and not actions.objects.lock._is_owned()
+
+
+def test_finalize_retry_after_db_failure(world, monkeypatch):
+    world["state"]["row"] = _published()
+    _seed_draft_object(world, world["state"]["row"])
+    calls = []
+
+    def finalize(bid, **kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise RuntimeError("database down")
+        return True
+
+    monkeypatch.setattr(actions.store, "finalize", finalize)
+    with pytest.raises(RuntimeError, match="database"):
+        actions.finalize(3, by=OWNER)
+    assert len(world["log"]["commits"]) == 1                     # committed; the object stays final
+    first = calls[0]
+    reads = len(world["log"]["reads"])
+    monkeypatch.setattr(actions.lakefs_client, "processed_head_commit", lambda: "ff" * 32)   # the data moved on
+    actions.finalize(3, by=OWNER)
+    second = calls[1]
+    assert len(world["log"]["commits"]) == 1 and len(world["log"]["reads"]) == reads     # nothing evaluated again
+    assert second["materialized"]["qid"] == first["materialized"]["qid"] == DRAFT_QID
+    for key in ("data_commit", "component_name", "truth_points", "prediction_length", "history_end", "finalized_at"):
+        assert second[key] == first[key], key
+    for key in ("input", "reference", "recipe", "sources"):
+        assert second["materialized"][key] == first["materialized"][key], key
+    assert second["materialized"]["definition"]["sha256"] == first["materialized"]["definition"]["sha256"]
+    assert second["materialized"]["commit"] == world["state"]["head"]
+    assert second["target_preview"] == first["target_preview"]
+    assert world["log"]["syncs"] == [1]
+
+
+def test_finalize_retry_refused_when_the_row_has_another_task(world, monkeypatch):
+    world["state"]["row"] = _published()
+    _seed_draft_object(world, world["state"]["row"])
+    monkeypatch.setattr(actions.store, "finalize", lambda bid, **kw: (_ for _ in ()).throw(RuntimeError("db")))
+    with pytest.raises(RuntimeError):
+        actions.finalize(3, by=OWNER)
+    world["state"]["row"] = _published(test_end=date(2026, 8, 31))
+    with pytest.raises(actions.Conflict):
+        actions.finalize(3, by=OWNER)
+    assert len(world["log"]["commits"]) == 1
+
+
+def test_finalize_of_a_private_draft_removes_its_new_object_when_the_row_fails(world, monkeypatch):
+    world["state"]["row"] = _row(materialized=None)
+    monkeypatch.setattr(actions.store, "finalize", lambda bid, **kw: (_ for _ in ()).throw(RuntimeError("db")))
+    with pytest.raises(RuntimeError):
+        actions.finalize(3, by=CREATOR)
+    write, undo = world["log"]["commits"]
+    assert undo["qid"] == write["qid"] and sorted(undo["delete"]) == sorted(write["files"])
+    assert world["state"]["repo"] == {}
+
+
+def _old_final_record():
+    """The FDO of a benchmark finalized before drafts were objects: no status, name or owner."""
+    import episerve_specs
+    from pathlib import Path
+
+    path = Path(episerve_specs.__file__).parent / "specs" / "fdo" / "examples" / "benchmark.json"
+    return json.loads(path.read_text().replace("Q1792271371429", "Q1791000000009"))
+
+
+def _seed_old_final(world):
+    qid = "Q1791000000009"
+    world["state"]["repo"][fdo_path(qid)] = json.dumps(_old_final_record()).encode()
+    world["state"]["repo"][component_path(qid, DEFINITION)] = b"frozen definition bytes"
+    manifest = {**MANIFEST, "version": 3, "qid": qid}
+    world["state"]["row"] = _final(materialized=json.dumps(manifest))
+    return qid
+
+
+def test_retire_records_status(world):
+    qid = _seed_old_final(world)
+    before = _old_final_record()
+    actions.retire(3, by=CREATOR)
+    (commit,) = world["log"]["commits"]
+    assert list(commit["files"]) == [fdo_path(qid)] and commit["delete"] == []      # no component path
+    after = json.loads(world["state"]["repo"][fdo_path(qid)])
+    assert after["profile"]["episerveBenchmark"] == {**before["profile"]["episerveBenchmark"], "status": "retired"}
+    assert {k: v for k, v in after.items() if k != "profile"} == {k: v for k, v in before.items() if k != "profile"}
+    assert world["state"]["repo"][component_path(qid, DEFINITION)] == b"frozen definition bytes"
+    assert world["log"]["retired"] == [3] and world["log"]["syncs"] == [1]
+    assert commit["metadata"]["operation"] == "retire"
+
+
+def test_retire_writes_lakefs_first_and_a_retry_completes_it(world, monkeypatch):
+    qid = _seed_old_final(world)
+    world["state"]["commit_fails"] = True
+    with pytest.raises(RuntimeError, match="lakeFS"):
+        actions.retire(3, by=CREATOR)
+    assert world["log"]["retired"] == []
+    world["state"]["commit_fails"] = False
+    monkeypatch.setattr(actions.store, "retire", lambda bid: (_ for _ in ()).throw(RuntimeError("database down")))
+    with pytest.raises(RuntimeError, match="database"):
+        actions.retire(3, by=CREATOR)
+    assert len(world["log"]["commits"]) == 1
+    monkeypatch.setattr(actions.store, "retire", lambda bid: world["log"]["retired"].append(bid) or True)
+    actions.retire(3, by=CREATOR)
+    assert len(world["log"]["commits"]) == 1 and world["log"]["retired"] == [3]       # no second commit
+    status = json.loads(world["state"]["repo"][fdo_path(qid)])["profile"]["episerveBenchmark"]["status"]
+    assert status == "retired"
+
+
+def test_retire_of_a_final_benchmark_without_an_object_stays_database_only(world):
+    world["state"]["row"] = _final(materialized=json.dumps(MANIFEST))        # version 2: one object per file
+    actions.retire(3, by=CREATOR)
+    assert world["log"]["commits"] == [] and world["log"]["retired"] == [3]
+
+
+@pytest.fixture
+def described(world, monkeypatch):
+    saved = []
+    monkeypatch.setattr(actions.store, "set_description", lambda bid, text: saved.append((bid, text)))
+    return saved
+
+
+def test_description_written_to_profile_only(world, described):
+    qid = _seed_old_final(world)
+    before = dict(world["state"]["repo"])
+    actions.set_description(3, "  New text ")
+    (commit,) = world["log"]["commits"]
+    assert list(commit["files"]) == [fdo_path(qid)]
+    assert world["state"]["repo"][component_path(qid, DEFINITION)] == before[component_path(qid, DEFINITION)]
+    record, old = json.loads(world["state"]["repo"][fdo_path(qid)]), _old_final_record()
+    assert record["profile"]["episerveBenchmark"] == {**old["profile"]["episerveBenchmark"], "description": "New text"}
+    assert {k: v for k, v in record["profile"].items() if k != "episerveBenchmark"} == \
+        {k: v for k, v in old["profile"].items() if k != "episerveBenchmark"}
+    assert described == [(3, "New text")] and world["log"]["syncs"] == [1]
+
+
+def test_description_of_a_finalized_draft_keeps_its_files(world, described):
+    _finalize_published(world)
+    manifest = world["log"]["finalized"][0][1]["materialized"]
+    files = dict(world["state"]["repo"])
+    world["state"]["row"] = _final(created_by=16, materialized=json.dumps(manifest))
+    actions.set_description(3, "")
+    record = json.loads(world["state"]["repo"][fdo_path(DRAFT_QID)])
+    assert record["profile"]["episerveBenchmark"]["description"] is None
+    assert record["profile"]["episerveBenchmark"]["status"] == "final"
+    assert all(world["state"]["repo"][p] == data for p, data in files.items() if p != fdo_path(DRAFT_QID))
+    assert described == [(3, None)]
+
+
+def test_description_of_a_published_draft_updates_its_object(world, described):
+    world["state"]["row"] = _published()
+    actions.set_description(3, "by an admin")
+    (commit,) = world["log"]["commits"]
+    record = json.loads(commit["files"][fdo_path(DRAFT_QID)])
+    assert record["profile"]["episerveBenchmark"]["description"] == "by an admin"
+    assert record["profile"]["episerveBenchmark"]["owner"] == "episerve_user_16"
+    assert json.loads(commit["files"][component_path(DRAFT_QID, DEFINITION)])["benchmark"]["description"] == \
+        "by an admin"
+    assert described == [(3, "by an admin")]
+
+
+def test_description_of_a_private_draft_stays_in_the_database(world, described):
+    world["state"]["row"] = _row(materialized=None)
+    actions.set_description(3, "text")
+    assert world["log"]["commits"] == [] and described == [(3, "text")] and world["log"]["syncs"] == []
+
+
+def test_description_lakefs_failure_leaves_the_database(world, described):
+    _seed_old_final(world)
+    world["state"]["commit_fails"] = True
+    with pytest.raises(RuntimeError):
+        actions.set_description(3, "text")
+    assert described == []
+
+
+def _half_finalized(world, monkeypatch):
+    """A published draft whose finalization committed its object but could not write the row."""
+    world["state"]["row"] = _published()
+    _seed_draft_object(world, world["state"]["row"])
+    monkeypatch.setattr(actions.store, "finalize", lambda bid, **kw: (_ for _ in ()).throw(RuntimeError("db")))
+    with pytest.raises(RuntimeError):
+        actions.finalize(3, by=OWNER)
+    return dict(world["state"]["repo"])
+
+
+@pytest.mark.parametrize("change", [
+    lambda: actions.update_draft(3, by=OWNER, name="Renamed"),
+    lambda: actions.delete_draft(3, by=OWNER),
+    lambda: actions.retire(3, by=OWNER),
+    lambda: actions.set_description(3, "text"),
+])
+def test_a_half_finalized_object_is_not_overwritten_by_draft_writes(world, monkeypatch, described, change):
+    final = _half_finalized(world, monkeypatch)
+    with pytest.raises(actions.Conflict, match="finalize it again"):
+        change()
+    assert world["state"]["repo"] == final and len(world["log"]["commits"]) == 1
+    assert world["log"]["updated"] == [] and world["log"]["retired"] == [] and described == []

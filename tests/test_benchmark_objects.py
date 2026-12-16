@@ -209,3 +209,31 @@ def test_owner_of_a_row():
     assert objects.owner_of({"created_by": None, "materialized": '{"draft_qid": "%s", "owner": "episerve_user_9"}' % QID}) \
         == "episerve_user_9"
     assert objects.owner_of({"created_by": None, "materialized": None}) is None
+
+
+def test_update_profile_with_the_values_it_has_makes_no_commit(branch):
+    """A retried retire or description change finds the FDO changed already and commits nothing."""
+    branch.files.update(objects.draft_files(QID, ROW))
+    first = objects.update_profile(QID, description="second idea")
+    assert objects.update_profile(QID, description="second idea") == first == branch.head.id
+    assert len(branch.commits) == 1
+
+
+def test_read_head_gives_the_head_commit_the_fdo_and_the_definition(branch):
+    assert objects.read_head(QID) == (branch.head.id, None, None)
+    files = objects.draft_files(QID, ROW)
+    branch.files.update(files)
+    head, record, definition = objects.read_head(QID)
+    assert head == branch.head.id and record["@id"] == QID
+    assert definition == files[component_path(QID, "benchmark-definition.json")]
+
+
+def test_same_task_compares_the_definition_not_the_name():
+    definition = json.loads(objects.draft_files(QID, ROW)[component_path(QID, "benchmark-definition.json")])
+    assert descriptor.same_task({**ROW, "name": "Other", "description": "other"}, definition)
+    assert not descriptor.same_task({**ROW, "test_end": date(2026, 8, 31)}, definition)
+    assert not descriptor.same_task({**ROW, "filters": None}, definition)
+    frozen = {"benchmark": {**definition["benchmark"], "history_end": "2026-03-25"}}       # resolved when frozen
+    assert descriptor.same_task(ROW, frozen)
+    assert not descriptor.same_task({**ROW, "history_end": date(2026, 3, 18)}, frozen)
+    assert not descriptor.same_task(ROW, None)

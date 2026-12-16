@@ -75,6 +75,7 @@ def derived_from(source_qids: list[str], sources: list[dict] | None, commit: str
 def build_fdo(
     *, qid: str, benchmark_id: int, benchmark_name: str, files: dict[str, dict], benchmark: Benchmark,
     source_qids: list[str], description: str, sources: list[dict] | None = None,
+    owner: str | None = None, status: str = "final", benchmark_description: str | None = None,
 ) -> bytes:
     """The FDO description (JSON) of a benchmark's generated files: one object, one component per file.
 
@@ -88,6 +89,9 @@ def build_fdo(
         sources: The files read (``{"role", "qid", "component"}``); with the pinned commit they become the
             versioned ``prov:wasDerivedFrom`` entries.
         description: Human-readable object description.
+        owner: The pseudonym of the benchmark's owner (``episerve_user_<id>``); left out when None.
+        status: ``final`` (or ``retired``), kept in ``profile.episerveBenchmark``.
+        benchmark_description: The benchmark's own description, kept in ``profile.episerveBenchmark``.
 
     Returns:
         Serialized FDO metadata registering each component with its media type.
@@ -127,8 +131,9 @@ def build_fdo(
             "additionalType": "benchmarks",
             "accessRights": "open",
             "episerveBenchmark": {
-                "id": benchmark_id, "files": files, "source_qids": source_qids,
-                "data_commit": benchmark.data_commit,
+                "status": status, "id": benchmark_id, "name": benchmark_name,
+                "description": benchmark_description, **({"owner": owner} if owner else {}),
+                "files": files, "source_qids": source_qids, "data_commit": benchmark.data_commit,
             },
         },
         "provenance": {

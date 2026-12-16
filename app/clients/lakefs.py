@@ -230,29 +230,6 @@ def read_processed_component(commit: str, qid: str, filename: str, max_bytes: in
     return data
 
 
-def write_benchmark_objects(files: dict[str, bytes], message: str) -> tuple[str, str]:
-    """Store generated files in the benchmarks repository and commit them in one commit.
-
-    Args:
-        files: Branch-relative path (``pp/qq/rr/Q…/…``, as built by ``app.benchmarks.fdo``) to content.
-        message: The commit message.
-
-    Returns:
-        ``(branch, commit id)``; the files are read back at that commit.
-
-    Raises:
-        ValueError: If a path is unsafe.
-    """
-    if any(not benchmark_path_ok(path) for path in files):
-        raise ValueError("Invalid file path.")
-    repo = lakefs.Repository(settings.lakefs_benchmarks_repo, client=_client())
-    branch = repo.branch(settings.lakefs_branch)
-    for path, data in files.items():
-        branch.object(path).upload(data=data, mode="wb", pre_sign=False)
-    branch.commit(message=message)
-    return settings.lakefs_branch, branch.head.id
-
-
 def benchmark_qid_taken(qid: str) -> bool:
     """True when the benchmarks repository already holds an object with this QID (its FDO is there)."""
     repo = lakefs.Repository(settings.lakefs_benchmarks_repo, client=_client())

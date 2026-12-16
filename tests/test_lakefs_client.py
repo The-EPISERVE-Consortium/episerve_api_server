@@ -97,15 +97,12 @@ class _FakeBenchmarksRepo:
         return _Ref(self, commit)
 
 
-def test_benchmark_objects_are_written_at_their_sharded_paths_and_read_back_at_the_commit(monkeypatch):
+def test_benchmark_components_are_read_at_their_sharded_paths_and_the_commit(monkeypatch):
     repo = _FakeBenchmarksRepo()
     monkeypatch.setattr(lakefs_client.lakefs, "Repository", lambda name, client=None: repo)
     monkeypatch.setattr(lakefs_client, "_client", lambda: None)
-    files = {"17/91/00/Q1791000000001/Q1791000000001.fdo.json": b"{}",
-             "17/91/00/Q1791000000001/components/input.parquet": b"in"}
-    branch, commit = lakefs_client.write_benchmark_objects(files, "msg")
-    assert (branch, commit) == ("main", COMMIT) and len(repo.commits) == 1
-    assert repo.files == files
+    repo.files.update({"17/91/00/Q1791000000001/Q1791000000001.fdo.json": b"{}",
+                       "17/91/00/Q1791000000001/components/input.parquet": b"in"})
     assert lakefs_client.read_benchmark_component(COMMIT, "Q1791000000001", "input.parquet", 100) == b"in"
     assert repo.reads == [(COMMIT, "17/91/00/Q1791000000001/components/input.parquet")]
     with pytest.raises(ValueError, match="size limit"):
@@ -119,8 +116,6 @@ def test_benchmark_objects_refuse_unsafe_arguments(monkeypatch, commit, qid, nam
     monkeypatch.setattr(lakefs_client, "_client", lambda: (_ for _ in ()).throw(AssertionError("no client")))
     with pytest.raises(ValueError):
         lakefs_client.read_benchmark_component(commit, qid, name, 10)
-    with pytest.raises(ValueError):
-        lakefs_client.write_benchmark_objects({"../x": b""}, "m")
 
 
 def test_list_models_reads_the_general_fields_of_a_model_record(monkeypatch):

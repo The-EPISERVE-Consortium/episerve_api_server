@@ -151,14 +151,14 @@ def _now_text() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _undo(qid: str, files: dict[str, bytes], what: str, user_id: int | None) -> None:
+def _undo(qid: str, files, what: str, user_id: int | None) -> None:
     """Remove an object committed for a database write that failed; a failure here is logged (the first error
     is the one the caller sees)."""
     try:
-        objects.commit(qid, {}, f"{qid}: remove draft ({what} failed in the database)", delete=list(files),
+        objects.commit(qid, {}, f"{qid}: remove object ({what} failed in the database)", delete=list(files),
                        metadata=_commit_metadata(user_id, "undo"))
     except Exception:      # noqa: BLE001
-        log.exception("Could not remove the draft object %s after the database write failed", qid)
+        log.exception("Could not remove the object %s after the database write failed", qid)
 
 
 def _create_object(name: str, description: str | None, benchmark: Benchmark, created_by: int | None) -> int:
@@ -233,6 +233,7 @@ def _update_draft(benchmark_id: int, by: User, fields: dict) -> None:
         if not store.update_draft(benchmark_id, name.strip(), description, merged):
             raise NotFound(f"Benchmark {benchmark_id} not found")
         return
+    _refuse_if_final_object(benchmark_id, qid)
     meta = _commit_metadata(by.id, "edit")
     objects.commit(qid, objects.draft_files(qid, _draft_view(row, name.strip(), description, merged)),
                    f"{qid}: edit draft", metadata=meta)
@@ -247,6 +248,15 @@ def _update_draft(benchmark_id: int, by: User, fields: dict) -> None:
         _restore(qid, row, by)
         raise NotFound(f"Benchmark {benchmark_id} not found")
     _start_sync()
+
+
+def _refuse_if_final_object(benchmark_id: int, qid: str) -> None:
+    """Refuse to write a draft's object when it is final already: a finalization whose database write failed
+    left it so, and finalizing again completes it. Writing draft files over it would undo the frozen object."""
+    _, record, _ = objects.read_head(qid)
+    if ((record or {}).get("profile") or {}).get("episerveBenchmark", {}).get("status") == "final":
+        raise Conflict(f"The finalization of benchmark {benchmark_id} is not complete (its object {qid} is final "
+                       "already); finalize it again to complete it.")
 
 
 def _restore(qid: str, row: dict, by: User) -> None:
@@ -372,9 +382,18 @@ def _free_qid(attempts: int = 10) -> str:
     raise LoadError("Could not find a free QID for the generated files; try again.")
 
 
+def _final_paths(qid: str) -> list[str]:
+    """The lakeFS paths of a final benchmark object: its FDO, its data files and its frozen definition."""
+    return [fdo.fdo_path(qid), *(fdo.component_path(qid, c) for c in ("input.parquet", "reference.parquet",
+                                                                        descriptor.COMPONENT))]
+
+
 def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materialize.Built",
-              sources: list | None, view: dict) -> dict:
+              sources: list | None, view: dict, *, qid: str | None = None, owner: str | None = None,
+              metadata: dict[str, str] | None = None) -> dict:
     """Store data, a portable definition, and FDO metadata in one lakeFS commit.
+
+    The caller holds :data:`objects.lock` when it writes the database after this commit.
 
     Args:
         benchmark_id: Benchmark receiving the generated object.
@@ -383,13 +402,16 @@ def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materi
         built: Exact input and reference tables produced during finalization.
         sources: Source object identifiers and component names.
         view: Resolved benchmark row used to freeze the generation recipe.
+        qid: The object to write: the QID the benchmark got as a draft. A new QID is minted only without one.
+        owner: The owner's pseudonym, kept in the FDO (left out when None).
+        metadata: Commit metadata (who and which operation, by pseudonym only).
 
     Returns:
         Manifest containing file checksums, provenance, recipe, and descriptor pointer.
     """
     input_bytes, input_sha = materialize.to_parquet(built.input)
     reference_bytes, reference_sha = materialize.to_parquet(built.reference)
-    qid = _free_qid()
+    qid = qid.upper() if qid else _free_qid()
     source_qids = sorted({benchmark.dataset_qid, *(c.dataset_qid for c in benchmark.covariates)})
     parts = {
         "input": ("input.parquet", input_bytes, input_sha, built.input),
@@ -409,17 +431,44 @@ def _manifest(benchmark_id: int, name: str, benchmark: Benchmark, built: "materi
     _check_definition(definition_bytes)
     manifest["definition"] = descriptor.file_metadata(qid, definition_bytes)
     files[fdo.component_path(qid, descriptor.COMPONENT)] = definition_bytes
-    files[fdo.fdo_path(qid)] = fdo.build_fdo(
+    record = fdo.build_fdo(
         qid=qid, benchmark_id=benchmark_id, benchmark_name=name,
         files={role: {k: v for k, v in manifest[role].items() if k != "qid"}
                for role in (*parts, "definition")},
         benchmark=benchmark, source_qids=source_qids, sources=sources,
         description=f"{name}. Generated model input (history window, target series and covariates) and "
-                    "reference data (the test window the forecasts are scored against).")
-    branch, commit = lakefs_client.write_benchmark_objects(
-        files, f"benchmark {benchmark_id}: generated files and frozen definition")
-    manifest.update(branch=branch, commit=commit)
+                    "reference data (the test window the forecasts are scored against).",
+        owner=owner, status="final", benchmark_description=view.get("description"))
+    errors = objects._spec_errors(json.loads(record))
+    if errors:
+        raise LoadError("The benchmark record does not meet its spec: " + "; ".join(errors))
+    files[fdo.fdo_path(qid)] = record
+    commit = objects.commit(qid, files, f"{qid}: finalize benchmark {benchmark_id}",
+                            metadata=metadata or {"operation": "finalize"})
+    manifest.update(branch=settings.lakefs_branch, commit=commit)
     return manifest
+
+
+def _frozen_preview(benchmark: Benchmark, manifest: dict, benchmark_id: int) -> dict:
+    """The target image of a final benchmark, drawn from its frozen files (checked against their hashes).
+
+    Raises:
+        NotFound: The manifest names no object.
+        LoadError: A file does not match its frozen checksum.
+    """
+    import hashlib
+
+    frames = {}
+    for kind in ("input", "reference"):
+        info = manifest[kind]
+        if not info.get("qid"):
+            raise NotFound(f"Benchmark {benchmark_id} needs its generated object migrated first")
+        data = lakefs_client.read_benchmark_component(
+            manifest["commit"], info["qid"], info["component"], MAX_DOWNLOAD_BYTES)
+        if hashlib.sha256(data).hexdigest() != info["sha256"]:
+            raise LoadError(f"The {kind} file does not match its frozen checksum")
+        frames[kind] = pd.read_parquet(BytesIO(data))
+    return preview.build(benchmark, materialize.Built(**frames))
 
 
 def store_target_preview(benchmark_id: int) -> dict:
@@ -436,8 +485,6 @@ def store_target_preview(benchmark_id: int) -> dict:
         Conflict: The manifest changed while its preview was being generated.
         LoadError: Generated file contents do not match their recorded hashes.
     """
-    import hashlib
-
     row = _row(benchmark_id)
     manifest = materialized_from_row(row)
     if store.state(row) != "final" or not manifest:
@@ -445,17 +492,7 @@ def store_target_preview(benchmark_id: int) -> dict:
     existing = target_preview_from_row(row)
     if existing:
         return existing
-    frames = {}
-    for kind in ("input", "reference"):
-        info = manifest[kind]
-        if not info.get("qid"):
-            raise NotFound(f"Benchmark {benchmark_id} needs its generated object migrated first")
-        data = lakefs_client.read_benchmark_component(
-            manifest["commit"], info["qid"], info["component"], MAX_DOWNLOAD_BYTES)
-        if hashlib.sha256(data).hexdigest() != info["sha256"]:
-            raise LoadError(f"The {kind} file does not match its frozen checksum")
-        frames[kind] = pd.read_parquet(BytesIO(data))
-    result = preview.build(store.benchmark_from_row(row), materialize.Built(**frames))
+    result = _frozen_preview(store.benchmark_from_row(row), manifest, benchmark_id)
     if not store.set_target_preview(benchmark_id, result, expected_commit=manifest["commit"]):
         current_row = _row(benchmark_id)
         current = materialized_from_row(current_row) or {}
@@ -487,6 +524,15 @@ def may_finalize(row: dict, user: User) -> bool:
 def finalize(benchmark_id: int, expected_commit: str | None = None, *, by: User) -> None:
     """Freeze a draft and pin the lakeFS head commit; only its creator (``by``) may do this.
 
+    A published draft is finalized on its own object: the data files, the frozen definition and the final FDO
+    (``kernel.immutable``, ``status: final``) are committed under the QID it got as a draft. A private draft gets
+    a new QID. lakeFS is written first, then the database; both under :data:`objects.lock`, so no draft edit
+    runs in between.
+
+    A finalization whose commit went through while its database write failed leaves a final object and a draft
+    row. Finalizing again completes it from the frozen definition in lakeFS (nothing is evaluated or written
+    to lakeFS again) when that definition describes the row's task, else it is refused (Conflict).
+
     With ``expected_commit`` (the commit of the last check) the finalization is refused when
     the head moved since.
 
@@ -497,14 +543,20 @@ def finalize(benchmark_id: int, expected_commit: str | None = None, *, by: User)
 
     Raises:
         Forbidden: ``by`` is not the creator of the draft.
-        Conflict: ``expected_commit`` differs from the current head commit.
+        Conflict: ``expected_commit`` differs from the current head commit, the draft or its object changed
+            since it was read, or a half-finished finalization froze another task.
         NotFound / NotDraft: Unknown benchmark or not a draft.
         LoadError: The check found problems (all of them in the message).
+        Pending: The benchmarks branch holds uncommitted changes.
     """
     row = _draft_row(benchmark_id)
     if not may_finalize(row, by):
         raise Forbidden("Only the creator of this draft can finalize it." if row.get("created_by") is not None
                         else "This draft has no recorded creator; only an admin can finalize it.")
+    qid = draft_qid_from_row(row)
+    if qid and _complete_finalize(benchmark_id, qid):
+        _start_sync()
+        return
     benchmark = store.benchmark_from_row(row)
     dataset = _dataset(benchmark.dataset_qid)
     commit = lakefs_client.processed_head_commit()
@@ -515,23 +567,111 @@ def finalize(benchmark_id: int, expected_commit: str | None = None, *, by: User)
     report = _evaluate(benchmark, dataset, commit)
     if not report.ok:
         raise LoadError("; ".join(report.problems))
-    again = _row(benchmark_id)
-    if (again["name"], store.benchmark_from_row(again)) != (row["name"], benchmark):
-        raise Conflict("The draft changed while it was being finalized; check it again.")
+    with objects.lock:
+        again = _draft_row(benchmark_id)
+        if (again["name"], store.benchmark_from_row(again), draft_qid_from_row(again)) != (row["name"], benchmark, qid):
+            raise Conflict("The draft changed while it was being finalized; check it again.")
+        if not (qid and _complete_finalize(benchmark_id, qid)):     # a finalization meanwhile left it final
+            if qid:
+                _, _, definition = objects.read_head(qid)
+                if definition is not None and not descriptor.same_task(again, _json_or_none(definition)):
+                    raise Conflict(f"The object {qid} of this draft no longer has the draft's definition; "
+                                   "edit the draft to write it again, then finalize.")
+            _write_final(benchmark_id, again, benchmark, commit, report, qid, by)
+    _start_sync()
+
+
+def _json_or_none(data: bytes):
+    try:
+        return json.loads(data)
+    except ValueError:
+        return None
+
+
+def _write_final(benchmark_id: int, row: dict, benchmark: Benchmark, commit: str, report: CheckReport,
+                 qid: str | None, by: User) -> None:
+    """Commit the final object (under ``qid``, or a new QID for a private draft), then finalize the row; the
+    caller holds :data:`objects.lock`."""
     finalized_at = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     view = {**row, "history_end": report.history_end, "data_commit": commit, "component_name": report.component_name,
             "truth_points": report.truth_points, "prediction_length": report.prediction_length,
             "finalized_at": finalized_at}
-    manifest = _manifest(benchmark_id, row["name"], replace(benchmark, data_commit=commit), report.built,
-                         report.sources, view)
     target_preview = preview.build(benchmark, report.built)
-    done = store.finalize(
-        benchmark_id, data_commit=commit, component_name=report.component_name, truth_points=report.truth_points,
-        prediction_length=report.prediction_length, history_end=report.history_end, materialized=manifest,
-        target_preview=target_preview, finalized_at=finalized_at,
-    )
+    manifest = _manifest(benchmark_id, row["name"], replace(benchmark, data_commit=commit), report.built,
+                         report.sources, view, qid=qid, owner=objects.owner_of(row),
+                         metadata=_commit_metadata(by.id, "finalize"))
+    try:
+        done = store.finalize(
+            benchmark_id, data_commit=commit, component_name=report.component_name,
+            truth_points=report.truth_points, prediction_length=report.prediction_length,
+            history_end=report.history_end, materialized=manifest, target_preview=target_preview,
+            finalized_at=finalized_at,
+        )
+    except Exception:
+        if qid is None:         # a new QID no row names: remove it again, unless the row took it after all
+            _undo_minted(benchmark_id, manifest["qid"], by)
+        raise                   # a draft's own QID stays final: finalizing again completes the row
     if not done:
+        if qid is None:
+            _undo_minted(benchmark_id, manifest["qid"], by)
         raise NotFound(f"Benchmark {benchmark_id} not found")
+
+
+def _undo_minted(benchmark_id: int, qid: str, by: User) -> None:
+    """Remove the object a private draft's finalization committed under a new QID when the row did not take it."""
+    try:
+        current = store.get(benchmark_id)
+    except Exception:      # noqa: BLE001 -- unknown whether the row took it: keep the object
+        log.exception("Could not read benchmark %s after its finalization failed; object %s kept", benchmark_id, qid)
+        return
+    if current and (materialized_from_row(current) or {}).get("qid") == qid:
+        return
+    _undo(qid, _final_paths(qid), "finalize", by.id)
+
+
+def _complete_finalize(benchmark_id: int, qid: str) -> bool:
+    """Complete a finalization whose commit went through while its database write did not.
+
+    Returns:
+        False when the head of the draft's object is no final object (nothing to complete); True when the row
+        was finalized from the frozen definition there.
+
+    Raises:
+        Conflict: The object is final but its frozen definition is not this benchmark's or not the row's task.
+        NotFound / NotDraft: As :func:`store.finalize`.
+    """
+    with objects.lock:
+        head, record, definition = objects.read_head(qid)
+        status = ((record or {}).get("profile") or {}).get("episerveBenchmark", {}).get("status")
+        if status != "final":
+            return False
+        row = _draft_row(benchmark_id)
+        refused = Conflict(f"The object {qid} of benchmark {benchmark_id} is final already, with another "
+                           "definition than the draft; it cannot be finalized from this draft.")
+        if definition is None:
+            raise refused
+        try:
+            frozen = descriptor.rebuild_row(definition, object_commit=head)
+        except DefinitionError as e:
+            raise refused from e
+        manifest = json.loads(frozen["materialized"])
+        if frozen["id"] != benchmark_id or manifest.get("qid") != qid.upper() \
+                or not descriptor.same_task(row, json.loads(definition)):
+            raise refused
+        try:
+            target_preview = _frozen_preview(store.benchmark_from_row(frozen), manifest, benchmark_id)
+        except Exception:      # noqa: BLE001 -- the image can be drawn later (store_target_preview)
+            log.exception("Could not draw the target image of benchmark %s from its frozen files", benchmark_id)
+            target_preview = None
+        done = store.finalize(
+            benchmark_id, data_commit=frozen["data_commit"], component_name=frozen["component_name"],
+            truth_points=frozen["truth_points"], prediction_length=frozen["prediction_length"],
+            history_end=frozen["history_end"], materialized=manifest, target_preview=target_preview,
+            finalized_at=datetime.fromisoformat(str(frozen["finalized_at"])),
+        )
+        if not done:
+            raise NotFound(f"Benchmark {benchmark_id} not found")
+        return True
 
 
 def materialize_final(benchmark_id: int) -> dict:
@@ -552,8 +692,11 @@ def materialize_final(benchmark_id: int) -> dict:
     report = _evaluate(benchmark, _dataset(benchmark.dataset_qid), benchmark.data_commit, row["component_name"])
     if not report.ok:
         raise LoadError("; ".join(report.problems))
-    manifest = _manifest(benchmark_id, row["name"], benchmark, report.built, report.sources, row)
-    store.set_materialized(benchmark_id, manifest)
+    with objects.lock:
+        manifest = _manifest(benchmark_id, row["name"], benchmark, report.built, report.sources, row,
+                             owner=objects.owner_of(row), metadata={"operation": "materialize"})
+        store.set_materialized(benchmark_id, manifest)
+    _start_sync()
     return manifest
 
 
@@ -575,14 +718,45 @@ def store_recipe(benchmark_id: int) -> dict:
     return manifest
 
 
+def _final_qid(row: dict) -> str | None:
+    """The QID of a finalized benchmark's object (one object for all its files), or None (no files, or files in
+    an older layout)."""
+    manifest = materialized_from_row(row) or {}
+    if row.get("finalized_at") and manifest.get("version", 1) >= 3 and isinstance(manifest.get("qid"), str):
+        return manifest["qid"]
+    return None
+
+
 def set_description(benchmark_id: int, description: str | None) -> None:
     """Change the description, also of a final benchmark (empty clears it).
 
+    The object in lakeFS follows first, then the database (a failure there is fixed by setting it again): a
+    finalized benchmark's FDO gets it in ``profile.episerveBenchmark`` only (its data and definition stay as
+    they are); a published draft's object is written again with it. A private draft changes in the database only.
+
     Raises:
         NotFound: Unknown benchmark.
+        Pending: The benchmarks branch holds uncommitted changes.
     """
-    _row(benchmark_id)
-    store.set_description(benchmark_id, (description or "").strip() or None)
+    description = (description or "").strip() or None
+    committed = False
+    with objects.lock:
+        row = _row(benchmark_id)
+        final_qid, draft_qid = _final_qid(row), draft_qid_from_row(row)
+        meta = {"operation": "describe"}
+        if final_qid:
+            objects.update_profile(final_qid, description=description,
+                                   message=f"{final_qid}: set the description of benchmark {benchmark_id}",
+                                   metadata=meta)
+            committed = True
+        elif draft_qid and store.state(row) == "draft":
+            _refuse_if_final_object(benchmark_id, draft_qid)
+            objects.commit(draft_qid, objects.draft_files(draft_qid, {**row, "description": description}),
+                           f"{draft_qid}: set the description of draft {benchmark_id}", metadata=meta)
+            committed = True
+        store.set_description(benchmark_id, description)
+    if committed:
+        _start_sync()
 
 
 def retire(benchmark_id: int, *, by: User) -> None:
@@ -599,8 +773,18 @@ def retire(benchmark_id: int, *, by: User) -> None:
     if store.state(row) == "draft" and draft_qid_from_row(row):
         delete_draft(benchmark_id, by=by)
         return
-    if not store.retire(benchmark_id):
-        raise NotFound(f"Benchmark {benchmark_id} is already retired")
+    with objects.lock:      # lakeFS first: a failed database write leaves a retired object, which a retry keeps
+        row = _row(benchmark_id)
+        if row.get("retired_at"):
+            raise NotFound(f"Benchmark {benchmark_id} is already retired")
+        qid = _final_qid(row)
+        if qid:
+            objects.update_profile(qid, status="retired", message=f"{qid}: retire benchmark {benchmark_id}",
+                                   metadata=_commit_metadata(by.id, "retire"))
+        if not store.retire(benchmark_id):
+            raise NotFound(f"Benchmark {benchmark_id} is already retired")
+    if qid:
+        _start_sync()
 
 
 def publish_draft(benchmark_id: int, *, by: User) -> str:
@@ -660,6 +844,7 @@ def delete_draft(benchmark_id: int, *, by: User) -> None:
             raise NotFound(f"Benchmark {benchmark_id} is already deleted")
         qid = draft_qid_from_row(row)
         if qid:     # lakeFS first: a failed retire leaves a draft without files, which a retry deletes
+            _refuse_if_final_object(benchmark_id, qid)
             objects.commit(qid, {}, f"{qid}: delete draft", delete=list(objects.paths(qid)),
                            metadata=_commit_metadata(by.id, "delete"))
         if not store.retire(benchmark_id):

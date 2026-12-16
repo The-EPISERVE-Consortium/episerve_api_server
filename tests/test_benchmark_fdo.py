@@ -27,7 +27,8 @@ def test_the_description_is_one_open_immutable_object_with_a_component_per_file(
     assert [c["componentId"] for c in document["kernel"]["fdo:hasComponent"]] == ["input.parquet", "reference.parquet"]
     assert document["profile"]["accessRights"] == "open" and document["profile"]["display_name"] == "Benchmark 3: Flu"
     assert document["profile"]["episerveBenchmark"] == {
-        "id": 3, "files": files, "source_qids": ["Q1"], "data_commit": "c" * 40}
+        "status": "final", "id": 3, "name": "Flu", "description": None, "files": files, "source_qids": ["Q1"],
+        "data_commit": "c" * 40}
     assert document["provenance"]["prov:wasDerivedFrom"] == [
         {"@id": "Q1", "schema:version": "c" * 40, "schema:url": f"https://doip.episerve.zib.de/doip/retrieve/Q1?version={'c' * 40}"}]
 
@@ -73,3 +74,27 @@ def test_the_description_follows_the_fdo_spec_of_episerve_specs(monkeypatch):
     assert "conformsTo" not in components["input.parquet"] and "conformsTo" not in components["reference.parquet"]
     result = validate(document)
     assert result.spec == "fdo" and result.valid and not result.warnings, [str(i) for i in result.issues]
+
+
+def test_a_final_record_names_the_benchmark_and_its_owner_by_pseudonym(monkeypatch):
+    from episerve_specs import validate
+
+    monkeypatch.setattr(fdo.settings, "doip_url", "https://doip.episerve.zib.de")
+    bench = Benchmark("Q1", "v", "datum", date(2026, 4, 1), date(2026, 9, 30), data_commit="c" * 40)
+    files = {"input": {"component": "input.parquet", "sha256": "a" * 64, "rows": 10, "columns": ["datum", "v"]},
+             "reference": {"component": "reference.parquet", "sha256": "b" * 64, "rows": 2, "columns": ["datum", "v"]},
+             "definition": {"component": "benchmark-definition.json", "media_type": "application/json", "sha256": "c" * 64}}
+    document = json.loads(fdo.build_fdo(
+        qid="Q1791234567890", benchmark_id=3, benchmark_name="Flu", files=files, benchmark=bench,
+        source_qids=["Q1"], description="d", owner="episerve_user_16", benchmark_description="weekly flu"))
+    info = document["profile"]["episerveBenchmark"]
+    assert info["status"] == "final" and info["owner"] == "episerve_user_16"
+    assert info["name"] == "Flu" and info["description"] == "weekly flu"
+    assert document["kernel"]["immutable"] is True
+    result = validate(document, spec="fdo")
+    assert result.valid and not result.warnings, [str(i) for i in result.issues]
+    without_owner = json.loads(fdo.build_fdo(
+        qid="Q1791234567890", benchmark_id=3, benchmark_name="Flu", files=files, benchmark=bench,
+        source_qids=["Q1"], description="d"))
+    assert "owner" not in without_owner["profile"]["episerveBenchmark"]
+    assert validate(without_owner, spec="fdo").valid

@@ -187,8 +187,28 @@ def commit(qid: str, files: dict[str, bytes], message: str, *, delete=(), metada
             raise
 
 
+def read_head(qid: str) -> tuple[str, dict | None, bytes | None]:
+    """The head commit of the branch and, at it, the object's FDO (None when it is not there) and its
+    ``benchmark-definition.json`` (None when it is not there)."""
+    fdo_path, definition_path = paths(qid.upper())
+    with lock:
+        branch = _branch()
+        head = branch.head.id
+
+        def read(path):
+            try:
+                return branch.object(path).reader().read()
+            except NotFoundException:
+                return None
+
+        record = read(fdo_path)
+        return head, json.loads(record) if record is not None else None, read(definition_path)
+
+
 def update_profile(qid: str, *, message: str | None = None, metadata: dict[str, str] | None = None, **fields) -> str:
     """Change keys of ``profile.episerveBenchmark`` in the object's FDO (nothing else) and commit it.
+
+    When the keys have these values already, no commit is made (a retried change) and the head is returned.
 
     Returns:
         The commit id.
@@ -198,15 +218,16 @@ def update_profile(qid: str, *, message: str | None = None, metadata: dict[str, 
         ValueError: The changed FDO would not meet its spec.
     """
     qid = qid.upper()
-    fdo_path = fdo.fdo_path(qid)
     with lock:
-        try:
-            record = json.loads(_branch().object(fdo_path).reader().read())
-        except NotFoundException as e:
-            raise LookupError(f"Benchmark object {qid} is not in lakeFS.") from e
-        record.setdefault("profile", {}).setdefault("episerveBenchmark", {}).update(fields)
+        head, record, _ = read_head(qid)
+        if record is None:
+            raise LookupError(f"Benchmark object {qid} is not in lakeFS.")
+        profile = record.setdefault("profile", {}).setdefault("episerveBenchmark", {})
+        if all(key in profile and profile[key] == value for key, value in fields.items()):
+            return head
+        profile.update(fields)
         errors = _spec_errors(record)
         if errors:
             raise ValueError("The changed record does not meet its spec: " + "; ".join(errors))
-        return commit(qid, {fdo_path: _fdo_bytes(record)},
+        return commit(qid, {fdo.fdo_path(qid): _fdo_bytes(record)},
                       message or f"{qid}: set " + ", ".join(sorted(fields)), metadata=metadata)

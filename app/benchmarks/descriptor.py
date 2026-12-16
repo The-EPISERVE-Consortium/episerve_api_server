@@ -97,6 +97,25 @@ def build_draft(row: dict) -> bytes:
     return _serialize(document)
 
 
+TASK_KEYS = ("dataset_qid", "target_column", "date_column", "filters", "covariates", "history_start", "history_end",
+             "test_start", "test_end", "input_filename")
+
+
+def same_task(row: dict, document: dict) -> bool:
+    """Whether a definition document (draft or frozen) describes the task of ``row``: the same series, filters,
+    covariates, windows and input file name, compared as the definition writes them.
+
+    A frozen definition has the resolved history end; when the row leaves the history end open, that key is not
+    compared.
+    """
+    mine = json.loads(build_draft({**row, "created_at": row.get("created_at") or ""}))["benchmark"]
+    document = document if isinstance(document, dict) else {}
+    theirs = document.get("benchmark") if isinstance(document.get("benchmark"), dict) else {}
+    keys = [key for key in TASK_KEYS
+            if not (key == "history_end" and mine.get(key) is None and document.get("state") != "draft")]
+    return all(mine.get(key) == theirs.get(key) for key in keys)
+
+
 def _serialize(document: dict) -> bytes:
     """The bytes of a definition: sorted keys, indented, UTF-8."""
     return json.dumps(document, default=_json_date, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
