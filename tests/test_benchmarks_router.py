@@ -422,3 +422,10 @@ def test_list_final_and_run_spec_unaffected_by_draft(monkeypatch):
     assert client.get(f"/benchmarks/{DRAFT_QID}/leaderboard").status_code == 404
     assert client.get(f"/benchmarks/{DRAFT_QID}").status_code == 404                    # anonymous
     assert client.get(f"/benchmarks/{DRAFT_QID}", headers=AUTH).json()["qid"] == DRAFT_QID
+
+
+def test_copy_of_a_private_draft_is_409(monkeypatch):
+    """Through the real actions: a private draft is not copied into lakeFS."""
+    monkeypatch.setattr(router.bstore, "get", lambda bid: {**DRAFT, "materialized": None} if bid == 4 else None)
+    resp = client.post("/benchmarks/4/copy", headers=AUTH)
+    assert resp.status_code == 409 and "publish" in resp.json()["detail"].lower()

@@ -625,12 +625,13 @@ def publish_draft(benchmark_id: int, *, by: User) -> str:
         if not may_finalize(row, by):
             raise Forbidden("Only the creator of this draft can publish it." if row.get("created_by") is not None
                             else "This draft has no recorded creator; only an admin can publish it.")
-        owner = row.get("created_by") if row.get("created_by") is not None else by.id
+        creatorless = row.get("created_by") is None      # an admin publishes it and becomes its owner
+        owner = objects.pseudonym(by.id) if creatorless else objects.owner_of(row)
         qid = _free_qid()
-        files = objects.draft_files(qid, {**row, "created_by": owner})
+        files = objects.draft_files(qid, row, owner=owner)
         objects.commit(qid, files, f"{qid}: publish draft", metadata=_commit_metadata(by.id, "publish"))
         try:
-            recorded = store.set_draft_qid(benchmark_id, qid)
+            recorded = store.set_draft_qid(benchmark_id, qid, owner=owner if creatorless else None)
         except Exception:
             _undo(qid, files, "publish", by.id)
             raise
@@ -743,11 +744,18 @@ def copy_as_draft(benchmark_id: int, created_by: int | None = None) -> int:
     """New draft with the same definition (the way to change a final benchmark); the copy is made by ``created_by``
     and is a new object with its own QID.
 
+    A private draft (never finalized, no object in lakeFS; also a retired one) is not copied: the copy would
+    publish its content. Its creator publishes it first.
+
     Raises:
         NotFound: Unknown benchmark.
+        Conflict: The benchmark is a private draft.
         DefinitionError: No ``created_by``.
     """
     row = _row(benchmark_id)
+    if not row.get("finalized_at") and draft_qid_from_row(row) is None:
+        raise Conflict(f"Benchmark {benchmark_id} is a private draft; its creator must publish it first "
+                       "before it can be copied.")
     benchmark = replace(store.benchmark_from_row(row), prediction_length=None, data_commit=None)
     suffix = " (copy)"
     name = row["name"][: 200 - len(suffix)] + suffix

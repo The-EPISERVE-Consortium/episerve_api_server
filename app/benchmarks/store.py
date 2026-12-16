@@ -58,8 +58,8 @@ def _definition_params(name: str, description: str | None, b: Benchmark) -> tupl
             b.test_start, b.test_end, b.history_start, b.history_end, b.input_filename, covariates_json(b.covariates))
 
 
-def _draft_qid_json(qid: str) -> str:
-    return json.dumps({"draft_qid": qid})
+def _draft_qid_json(qid: str, owner: str | None = None) -> str:
+    return json.dumps({"draft_qid": qid, **({"owner": owner} if owner else {})})
 
 
 def create_draft(name: str, description: str | None, benchmark: Benchmark, created_by: int | None = None,
@@ -120,15 +120,18 @@ def update_draft(benchmark_id: int, name: str, description: str | None, benchmar
         conn.close()
 
 
-def set_draft_qid(benchmark_id: int, qid: str) -> bool:
-    """Record the QID of the object a private draft was published as; False unless it is a private draft."""
+def set_draft_qid(benchmark_id: int, qid: str, owner: str | None = None) -> bool:
+    """Record the QID of the object a private draft was published as; False unless it is a private draft.
+
+    ``owner`` is the pseudonym named as owner in the object when the row has no ``created_by`` (a draft from
+    before creators were kept, published by an admin), so later edits keep it."""
     conn = _connect()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE benchmarks SET materialized = %s WHERE id = %s AND finalized_at IS NULL "
                 "AND retired_at IS NULL AND materialized IS NULL",
-                (_draft_qid_json(qid), benchmark_id),
+                (_draft_qid_json(qid, owner), benchmark_id),
             )
             updated = cur.rowcount == 1
         conn.commit()

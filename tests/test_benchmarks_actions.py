@@ -101,7 +101,7 @@ def world(monkeypatch):
     monkeypatch.setattr(actions.prefect_client, "trigger_benchmark_sync", lambda: log["syncs"].append(1) or {})
     monkeypatch.setattr(actions.settings, "prefect_api_url", "http://prefect.test/api")
 
-    def set_draft_qid(bid, qid):
+    def set_draft_qid(bid, qid, owner=None):
         if state.get("set_qid_fails"):
             raise RuntimeError("database down")
         log["draft_qids"].append((bid, qid))
@@ -814,3 +814,44 @@ def test_a_failed_sync_trigger_is_only_logged(world, monkeypatch, caplog):
                         lambda: (_ for _ in ()).throw(RuntimeError("prefect down")))
     assert _create(created_by=CREATOR.id) == 8
     assert "benchmark sync" in caplog.text
+
+
+def test_copy_of_a_private_draft_is_refused(world):
+    for row in (_row(materialized=None), _row(materialized=None, retired_at="2026-10-17 00:00:00")):
+        world["state"]["row"] = row
+        for user in (CREATOR, OTHER):
+            with pytest.raises(actions.Conflict, match="publish"):
+                actions.copy_as_draft(3, created_by=user.id)
+    assert world["log"]["commits"] == [] and world["log"]["created"] == []
+
+
+def test_copy_of_a_final_or_published_draft_is_allowed(world):
+    for row in (_final(), _published(), _final(retired_at="t")):
+        world["state"]["row"] = row
+        assert actions.copy_as_draft(3, created_by=OTHER.id) == 8
+
+
+def test_admin_publishes_and_edits_a_creatorless_draft(world, monkeypatch):
+    world["state"]["row"] = _row(created_by=None, materialized=None)
+    recorded = []
+    monkeypatch.setattr(actions.store, "set_draft_qid",
+                        lambda bid, qid, owner=None: recorded.append((bid, qid, owner)) or True)
+    qid = actions.publish_draft(3, by=ADMIN_USER)
+    assert recorded == [(3, qid, "episerve_user_9")]
+    owner = json.loads(world["log"]["commits"][0]["files"][fdo_path(qid)])["profile"]["episerveBenchmark"]["owner"]
+    assert owner == "episerve_user_9"
+    world["state"]["row"] = _row(created_by=None, materialized=json.dumps({"draft_qid": qid, "owner": owner}))
+    actions.update_draft(3, by=ADMIN_USER, name="Renamed")
+    edit = json.loads(world["log"]["commits"][1]["files"][fdo_path(qid)])
+    assert edit["profile"]["episerveBenchmark"]["owner"] == "episerve_user_9"
+    assert world["log"]["updated"][0][1] == "Renamed"
+
+
+def test_restore_of_a_creatorless_draft_keeps_its_owner(world):
+    world["state"]["row"] = _row(created_by=None,
+                                 materialized=json.dumps({"draft_qid": "Q1792200000555", "owner": "episerve_user_9"}))
+    world["state"]["update_fails"] = True
+    with pytest.raises(RuntimeError, match="database"):
+        actions.update_draft(3, by=ADMIN_USER, name="Renamed")
+    restored = json.loads(world["log"]["commits"][1]["files"][fdo_path("Q1792200000555")])
+    assert restored["profile"]["episerveBenchmark"]["owner"] == "episerve_user_9"

@@ -197,3 +197,15 @@ def test_update_profile_changes_only_episerve_benchmark_keys(branch):
 def test_update_profile_of_a_missing_object(branch):
     with pytest.raises(LookupError):
         objects.update_profile(QID, status="final")
+
+
+def test_draft_files_take_an_explicit_owner():
+    record = json.loads(objects.draft_files(QID, {**ROW, "created_by": None}, owner="episerve_user_9")[fdo_path(QID)])
+    assert record["profile"]["episerveBenchmark"]["owner"] == "episerve_user_9"
+
+
+def test_owner_of_a_row():
+    assert objects.owner_of(ROW) == "episerve_user_16"
+    assert objects.owner_of({"created_by": None, "materialized": '{"draft_qid": "%s", "owner": "episerve_user_9"}' % QID}) \
+        == "episerve_user_9"
+    assert objects.owner_of({"created_by": None, "materialized": None}) is None

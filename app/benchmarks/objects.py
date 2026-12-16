@@ -28,7 +28,7 @@ from lakefs.exceptions import NotFoundException
 
 from app import users
 from app.benchmarks import descriptor, fdo
-from app.benchmarks.definition import covariates_from_row
+from app.benchmarks.definition import _materialized_column, covariates_from_row
 from app.clients import lakefs as lakefs_client
 from app.config import settings
 from app.pathogen_cards.store import Pending  # noqa: F401 (re-exported)
@@ -41,6 +41,17 @@ lock = threading.RLock()
 def pseudonym(user_id: int | None) -> str | None:
     """The public name of the user with this id (``episerve_user_<id>``), or None without a user."""
     return users.pseudonym(user_id) if user_id is not None else None
+
+
+def owner_of(row: dict) -> str | None:
+    """The owner of a draft: the pseudonym of its creator, or (a draft without a recorded creator, published by
+    an admin) the owner recorded with its QID in the ``materialized`` column; None if neither."""
+    owner = pseudonym(row.get("created_by"))
+    if owner is None:
+        stored = _materialized_column(row)
+        if isinstance(stored, dict) and isinstance(stored.get("owner"), str):
+            owner = stored["owner"]
+    return owner
 
 
 def paths(qid: str) -> tuple[str, str]:
@@ -105,17 +116,18 @@ def _spec_errors(record: dict) -> list[str]:
             if i.get("severity") == "error"]
 
 
-def draft_files(qid: str, row: dict) -> dict[str, bytes]:
+def draft_files(qid: str, row: dict, *, owner: str | None = None) -> dict[str, bytes]:
     """The FDO and the draft definition of a draft benchmark, keyed by their lakeFS paths.
 
     Args:
         qid: The draft's QID.
         row: The draft (name, description, definition, ``created_by``, ``created_at``).
+        owner: The owner's pseudonym; default :func:`owner_of` the row.
 
     Raises:
         ValueError: The draft has no owner (``created_by``), or a file would not meet its spec.
     """
-    owner = pseudonym(row.get("created_by"))
+    owner = owner or owner_of(row)
     if owner is None:
         raise ValueError("A draft in lakeFS needs an owner (the user who created it).")
     qid = qid.upper()

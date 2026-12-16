@@ -186,3 +186,10 @@ def test_set_draft_qid_only_on_a_private_draft(monkeypatch):
     assert conn.commits == 1 and conn.closed
     _use(monkeypatch, ([], 0, None))
     assert store.set_draft_qid(3, "Q1792200000555") is False
+
+
+def test_set_draft_qid_can_record_the_owner(monkeypatch):
+    import json
+    conn = _use(monkeypatch, ([], 1, None))
+    assert store.set_draft_qid(3, "Q1792200000555", owner="episerve_user_9") is True
+    assert json.loads(conn.executed[0][1][0]) == {"draft_qid": "Q1792200000555", "owner": "episerve_user_9"}
