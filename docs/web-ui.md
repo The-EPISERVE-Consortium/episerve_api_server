@@ -12,8 +12,9 @@ The landing page is served at `/`. The NiceGUI entry point `/ui` redirects to `/
 | Benchmarks | `/ui/benchmarks` | the benchmarks; designing and managing drafts |
 | Benchmark | `/ui/benchmarks/{id}` | one benchmark: overview, data, leaderboard |
 | AI Blackboard | `/ui/blackboard` | task monitoring and routing controls |
+| Logs | `/ui/logs` | process log entries, filtered by severity (right `blackboard`) |
 
-Every page except the AI blackboard and the login page shows a gray **API box** under the top
+Every page except the AI blackboard, the logs and the login page shows a gray **API box** under the top
 bar with the `curl` command for what the page shows (`/datasets`, `/models`, `/model-runs`,
 `/benchmarks`, `/benchmarks/{id}/leaderboard`; the run workflow pages show `POST /model-runs`).
 Its copy button adds the bearer token.
@@ -104,7 +105,7 @@ redirects here.
 
 `app/ui/pages.py` only registers routes. Feature modules own their page builders and event
 handlers: `auth_pages.py`, `datasets_page.py`, `models_page.py`, `model_runs_page.py`,
-`blackboard_page.py`, `trigger_page.py`, `benchmarks_page.py` and `leaderboard_page.py`. The
+`blackboard_page.py`, `logs_page.py`, `trigger_page.py`, `benchmarks_page.py` and `leaderboard_page.py`. The
 five-step run workflow lives in `app/ui/workflow/`, with separate modules for routes, session
 state and shared workflow components. Business rules and backend access stay in the
 benchmark, leaderboard, preview and client modules.
