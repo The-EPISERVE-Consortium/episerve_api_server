@@ -61,7 +61,8 @@ definition), `Dataset · target · filter`, and in a dark block on the right the
 finalized and the number of runs. A strip below has the test window and input range, the best
 entry (by interval score, or by MAE if none has one), the data commit and a link to the
 leaderboard. Users with the right `benchmarks` also get the draft list, the designer (create,
-edit, check, finalize), **Copy as draft** and **Retire**.
+edit, check, finalize), **Copy as draft** and **Retire**. A draft row shows its QID or that the
+draft is private, with **Publish draft** for a private draft and **Delete draft**.
 
 **`/ui/benchmarks/{id}`** shows one benchmark in three tabs: `?tab=overview` (default),
 `?tab=data` and `?tab=leaderboard`. The former tab names `get-started`, `evaluation` and `run`

@@ -28,18 +28,34 @@ covariate between two steps are combined into the later one (`aggregation`: `mea
 
 `draft` → `final` → `retired`
 
-- A **draft** can be changed by users with the right `benchmarks` and is invisible to anonymous
-  readers. **Check** reads the data at the current lakeFS head and reports problems (which block
+A benchmark is **one object with one QID for its whole life**, in the lakeFS repository
+`benchmarks`. Its FDO names its state and owner in `profile.episerveBenchmark`: `status` (`draft`,
+`final` or `retired`) and `owner`, the pseudonym `episerve_user_<id>` of the user it belongs to.
+No user name or e-mail goes into the object or its commits.
+
+- A **draft** is public: creating or copying one stores its FDO (mutable, `status: draft`) and its
+  definition so far (`benchmark-definition.json`) under a new QID, and the sync flow lists it in
+  the catalog marked as a draft. Every change to the draft is a new commit of the object. The
+  benchmark lists and `GET /benchmarks/{id}` of this API show drafts to logged-in users only.
+- A draft without a QID is **private**: it is only in the database and cannot be copied. Its
+  creator makes it public with **Publish draft** (`POST /benchmarks/{id}/publish`; an admin, for
+  a draft without a recorded creator, who then is the owner). Publishing is permanent.
+- **Delete draft** (`DELETE /benchmarks/{id}`; the creator or an admin) removes a draft from the
+  list and, if it is public, its files from the head of the branch and so from the catalog. The
+  history of the object stays retrievable. Retiring a public draft deletes it.
+- **Check** reads the data at the current lakeFS head and reports problems (which block
   finalizing), warnings, the number of reference observations, the derived forecast length and
   the columns of the generated input file. The check shows the columns and the share of empty
   values.
-- **Finalize** checks the data again and, if there are no problems:
+- **Finalize** keeps the draft's QID (a private draft gets one now), checks the data again and,
+  if there are no problems:
     - pins one lakeFS commit of the `data-processed` repository (`data_commit`, used for input and
       reference alike);
     - stores the forecast length (`prediction_length`: the number of steps, at the data's
       frequency, from the last input observation to the last reference observation) and the
       dataset file name (`component_name`);
-    - generates the two data files (see below).
+    - generates the two data files (see below) and commits them with the frozen definition and
+      the final FDO (`kernel.immutable`, `status: final`) in one commit of the object.
 
     In the designer, finalizing is refused when the data changed since the check. A draft records
     its creator (`created_by`, the user's id; **Copy as draft** makes the copier the creator) and
@@ -50,14 +66,17 @@ covariate between two steps are combined into the later one (`aggregation`: `mea
 - A **final** benchmark cannot change. **Copy as draft** creates a new draft with the same
   definition; that is the way to change one. An admin can always edit the description
   (`PUT /benchmarks/{id}/description`).
-- **Retire** hides a benchmark from the lists; its leaderboard stays readable. Only the creator or an
-  admin can retire one.
+- **Retire** hides a benchmark from the lists and sets `status: retired` in its FDO; its
+  leaderboard stays readable. Only the creator or an admin can retire one.
+- A description change is written to `profile.episerveBenchmark.description` of the object as
+  well as to the database; the frozen files stay as they are. A private draft has no object, so
+  only the database changes.
 
 ## The generated data files
 
 When a benchmark is finalized, the server builds **two Parquet files** from the pinned data
 commit (`app/benchmarks/materialize.py`) and stores them unchanged in the lakeFS repository
-`benchmarks` (`LAKEFS_BENCHMARKS_REPO`), as **one FDO with two components** (own QID, the usual
+`benchmarks` (`LAKEFS_BENCHMARKS_REPO`), as components of **the benchmark's FDO** (the usual
 layout `pp/qq/rr/<QID>/<QID>.fdo.json` and `components/<file>`; `app/benchmarks/fdo.py`):
 
 - `input.parquet`: the history window only: date, target, and the covariate columns, named
@@ -123,19 +142,21 @@ and `<target>_q90` columns; they are shown only when every scored date has both.
 
 ## Endpoints
 
-In the paths below, `{id}` is the benchmark's number (`3`) or, once it is finalized, the QID of its generated files
-(`Q1792274309877`); a draft has no QID yet. The pages under `/ui/benchmarks/` accept both too.
+In the paths below, `{id}` is the benchmark's number (`3`) or the QID of its object (`Q1792274309877`); a private
+draft has only the number. `qid` in the answers is that QID, `null` for a private draft. The pages under `/ui/benchmarks/` accept both too.
 
 | Endpoint | Needs | Answer | Purpose |
 |---|---|---|---|
 | `GET /benchmarks` | open | 200 | Final benchmarks with entry counts |
 | `GET /benchmarks/drafts` | `benchmarks` | 200 | Draft benchmarks |
 | `GET /benchmarks/{id}` | open (draft: `benchmarks`) | 200 | One benchmark in any state; drafts, also retired ones, are hidden from anonymous readers (`404`) |
-| `POST /benchmarks` | `benchmarks` | 201 | Create a draft |
+| `POST /benchmarks` | `benchmarks` | 201 | Create a draft (public, with a QID) |
 | `PATCH /benchmarks/{id}` | `benchmarks`, the draft's creator or an admin | 200 | Change fields of a draft (only the fields sent; `null` clears an optional one) |
 | `POST /benchmarks/{id}/check` | `benchmarks` | 200 | Check a draft against the current data; stores nothing |
 | `POST /benchmarks/{id}/finalize` | `benchmarks`, the draft's creator | 200 | Pin the current lakeFS commit and make the draft final |
-| `POST /benchmarks/{id}/copy` | `benchmarks` | 201 | Copy a benchmark as a new draft |
+| `POST /benchmarks/{id}/copy` | `benchmarks` | 201 | Copy a benchmark as a new draft (not a private draft) |
+| `POST /benchmarks/{id}/publish` | `benchmarks`, the draft's creator (an admin if it has none) | 200 | Make a private draft public; permanent |
+| `DELETE /benchmarks/{id}` | `benchmarks`, the creator or an admin | 204 | Delete a draft that was never finalized |
 | `POST /benchmarks/{id}/retire` | `benchmarks`, the creator or an admin | 204 | Retire a benchmark |
 | `PUT /benchmarks/{id}/description` | `admin` | 200 | Change the description in any state |
 | `GET /benchmarks/{id}/run-spec` | open | 200 | Generated input file (DOIP URL with `?version=`), empty SQL, column names, file name and `prediction_length`/`prediction_offset` of a final benchmark |
@@ -149,8 +170,10 @@ Errors:
 - `404`: unknown benchmark, entry, run or dataset; a draft requested without a token; `run-spec`
   or adding an entry for a benchmark that is not final; retiring a retired benchmark
   (`GET /benchmarks/{id}` and `/leaderboard` still answer `200` for a retired benchmark);
-- `409`: changing, checking or finalizing a benchmark that is not a draft; a run that is already
-  on the board;
+- `409`: changing, checking or finalizing a benchmark that is not a draft; copying a private
+  draft; publishing a draft that is public already; deleting a benchmark that was finalized;
+  changing or deleting a draft whose finalization is not complete (finalize it again);
+  uncommitted changes on the `benchmarks` branch; a run that is already on the board;
 - `422`: invalid input, a check with problems on finalize, or a run that cannot be scored (reason
   in `detail`);
 - `502`: the database or the data storage is unavailable.
@@ -164,7 +187,9 @@ The columns of `benchmarks` that define a benchmark:
 - `filters`: JSON text, all equality filters as `[[column, value], ...]` in order, NULL if none.
   It replaces the earlier columns `filter_column`, `filter_value` and `extra_filters`;
 - `covariates`: JSON text, NULL if none (`ALTER TABLE benchmarks ADD COLUMN covariates TEXT NULL`);
-- `materialized`: JSON text, the manifest of the generated files
+- `materialized`: JSON text, the manifest of the generated files of a finalized benchmark,
+  `{"draft_qid": "Q..."}` for a public draft (with `owner` if it has no recorded creator), NULL
+  for a private draft
   (`ALTER TABLE benchmarks ADD COLUMN materialized TEXT NULL`);
 - `test_start`, `test_end`, `history_start`, `history_end`, `input_filename`;
 - `created_by`: user id, set when the draft is created or copied

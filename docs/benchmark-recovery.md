@@ -1,6 +1,11 @@
 # Frozen benchmark definitions
 
-At finalization, one lakeFS commit in the configured `benchmarks` repository contains:
+A benchmark has one QID from its creation as a draft on (a private draft gets it when it is
+published or finalized). While it is a draft, its object holds the FDO (`status: draft`, with
+the owner's pseudonym) and a `benchmark-definition.json` with `state: draft`; these change with
+the draft, and deleting the draft removes them from the head of the branch but not from the
+history. Finalizing writes the frozen object under the same QID: one lakeFS commit in the
+configured `benchmarks` repository contains:
 
 ```text
 <sharded-QID>/<QID>.fdo.json
@@ -19,6 +24,22 @@ benchmark, as it requires `pathogen-card.json` for a pathogen card. The API expo
 download URL under `GET /benchmarks/{id}` → `generated_files.definition.url`.
 MariaDB records the manifest only after the lakeFS commit succeeds. The database
 row and descriptor use the same finalization timestamp.
+
+## A finalization that did not complete
+
+If the finalization committed to lakeFS but the database write failed, the object is final
+(`status: final`) and the row is still a draft. Edits and deletion of the draft are refused.
+**Finalize the benchmark again** to complete it: the row is filled in from the frozen definition
+at the head of the object, and nothing is evaluated or written to lakeFS again.
+
+If finalizing again keeps failing, recovery is manual. Read the error and the API server log,
+compare the row with the object's `benchmark-definition.json`, and correct the cause (for
+example the database connection, or a row whose definition is not the frozen one). There is no
+command that resolves this automatically.
+
+This applies to a draft that had its QID before finalizing. For a private draft, the server
+removes the newly committed object again when the database write fails; if that removal fails
+too, the log names the QID, and the object is removed by hand.
 
 ## Descriptor format: the benchmark-definition spec
 
@@ -54,11 +75,13 @@ Older versions of a descriptor in lakeFS history may lack `conformsTo`. Recovery
 (`rebuild_row`) still reads them: it checks every descriptor against the spec,
 reports all errors at once, and only tolerates the missing `conformsTo`.
 
-Ownership, users, permissions, leaderboard registrations/scores, and the generated
-chart images are outside this scientific-definition descriptor. A restored row
+Ownership (the FDO names the owner's pseudonym), users, permissions, leaderboard
+registrations/scores, and the generated chart images are outside this scientific-definition
+descriptor. A restored row
 has `created_by = NULL`, so an administrator must explicitly assign ownership.
-The chart can be regenerated from the preserved files. Later description edits or
-retirements are not an event log in this finalization snapshot.
+The chart can be regenerated from the preserved files. Later description edits and the
+retirement change `profile.episerveBenchmark` of the FDO only; the descriptor keeps the values
+at finalization.
 
 ## Recovering when only lakeFS survives
 

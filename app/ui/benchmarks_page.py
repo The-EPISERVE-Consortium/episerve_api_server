@@ -8,7 +8,9 @@ from starlette.requests import Request
 
 from app.ui import session
 from app.benchmarks import actions as bactions
-from app.benchmarks.definition import DefinitionError, covariates_from_row, filters_from_row, materialized_from_row
+from app.benchmarks.definition import (
+    DefinitionError, covariates_from_row, draft_qid_from_row, filters_from_row, materialized_from_row,
+)
 from app.clients import ckan as ckan_client
 from app.leaderboard import actions as lboard_actions
 from app.leaderboard.about import description_text
@@ -105,6 +107,14 @@ def _designer_dialog(existing: dict | None, on_done) -> None:
     row = existing or {}
     with ui.dialog() as dialog, ui.card().classes("w-[44rem] max-w-full gap-2"):
         ui.label("Edit benchmark" if existing else "New benchmark").classes("text-lg font-semibold")
+        if not existing:
+            visibility = ("The draft will be public as soon as you save or check it. "
+                          "Its history stays retrievable, also after you delete it.")
+        elif draft_qid_from_row(existing):
+            visibility = "This draft is public. Saved changes appear in the data hub."
+        else:
+            visibility = "This draft is private. Finalizing makes it public."
+        ui.label(visibility).classes("text-sm text-gray-600")
         error = ui.label("").classes("text-red-600 text-sm")
         try:
             options = {d["qid"]: f"{d['name']} ({d['qid']})" for d in ckan_client.list_processed_datasets()}
@@ -398,36 +408,56 @@ def _designer_dialog(existing: dict | None, on_done) -> None:
     dialog.open()
 
 
-def _retire_dialog(benchmark: dict, on_done, *, draft: bool = False) -> None:
+def _confirm_dialog(text: str, confirm_label: str, action, what: str, on_done, *, color: str = "negative") -> None:
+    """Ask before ``action(user)`` runs. A refusal shows its message in the dialog; another error is logged and
+    shown as "Could not <what>."."""
     with ui.dialog() as dialog, ui.card().classes("gap-2"):
-        ui.label(
-            "Retire this draft? It disappears from the list." if draft
-            else f"Retire {benchmark['name']}? It disappears from the lists; its entries stay stored."
-        )
+        ui.label(text)
         error = ui.label("").classes("text-red-600 text-sm")
 
-        async def retire():
+        async def confirm():
             if not _is_logged_in():
                 ui.notify(_LOGIN_EXPIRED, type="warning")
                 return
+            error.set_text("")
             try:
                 user = _current_user()
-                await run.io_bound(lambda: bactions.retire(benchmark["id"], by=user))
-            except (bactions.NotFound, bactions.Forbidden) as exc:
+                await run.io_bound(lambda: action(user))
+            except (bactions.NotFound, bactions.Conflict, bactions.Forbidden) as exc:
                 error.set_text(str(exc))
                 return
             except Exception:
-                logger.exception("could not retire the benchmark")
-                error.set_text("Could not retire the benchmark.")
+                logger.exception("could not %s", what)
+                error.set_text(f"Could not {what}.")
                 return
             dialog.close()
             on_done()
 
         with ui.row().classes("justify-end w-full"):
             ui.button("Cancel", on_click=dialog.close).props("flat")
-            ui.button("Retire draft" if draft else "Retire benchmark", on_click=retire).props("color=negative")
+            ui.button(confirm_label, on_click=confirm).props(f"color={color}")
     dialog.on("hide", dialog.delete)
     dialog.open()
+
+
+def _retire_dialog(benchmark: dict, on_done) -> None:
+    _confirm_dialog(f"Retire {benchmark['name']}? It disappears from the lists; its entries stay stored.",
+                    "Retire benchmark", lambda user: bactions.retire(benchmark["id"], by=user),
+                    "retire the benchmark", on_done)
+
+
+def _publish_dialog(draft: dict, on_done) -> None:
+    _confirm_dialog(f"Publish {draft['name']}? Its name, description and definition become public in the data hub. "
+                    "Publishing is permanent: the history stays retrievable, also after you delete the draft.",
+                    "Publish", lambda user: bactions.publish_draft(draft["id"], by=user),
+                    "publish the draft", on_done, color="primary")
+
+
+def _delete_dialog(draft: dict, on_done) -> None:
+    effect = ("It is removed from the catalog, but its history stays retrievable." if draft_qid_from_row(draft)
+              else "It disappears from the list.")
+    _confirm_dialog(f"Delete {draft['name']}? {effect}", "Delete",
+                    lambda user: bactions.delete_draft(draft["id"], by=user), "delete the draft", on_done)
 
 
 def register_benchmarks_page() -> None:
@@ -459,7 +489,7 @@ def register_benchmarks_page() -> None:
             try:
                 user = _current_user()
                 await run.io_bound(lambda: bactions.copy_as_draft(benchmark_id, user.id))
-            except bactions.NotFound as exc:
+            except (bactions.NotFound, bactions.Conflict, bactions.Forbidden) as exc:
                 ui.notify(str(exc), type="negative")
                 return
             except Exception:
@@ -618,15 +648,22 @@ def register_benchmarks_page() -> None:
                     error_label("Could not load drafts.")
                 elif not drafts:
                     ui.label("No drafts.").classes("text-sm text-gray-500")
+                user = _current_user()
                 for d in drafts:
+                    qid = draft_qid_from_row(d)
                     with ui.row().classes("items-center gap-4 border border-gray-200 rounded-xl px-4 py-2"):
                         ui.label(d["name"]).classes("font-semibold")
+                        ui.label(f"Public · {qid}" if qid else "Private").classes("text-sm text-gray-600")
                         ui.label(f"{d['dataset_qid']} · {d['target_column']} · test window "
                                  f"{d['test_start']} → {d['test_end']}").classes("text-sm text-gray-600")
                         ui.button("Edit", on_click=lambda d=d: guarded(lambda: _designer_dialog(d, reload))
                                   ).props("flat")
-                        ui.button("Retire", on_click=lambda d=d: guarded(
-                            lambda: _retire_dialog(d, reload, draft=True))).props("flat color=negative")
+                        if not qid and bactions.may_finalize(d, user):      # the same rule as publishing
+                            ui.button("Publish draft", on_click=lambda d=d: guarded(
+                                lambda: _publish_dialog(d, reload))).props("flat")
+                        if bactions.may_change(d, user):
+                            ui.button("Delete draft", on_click=lambda d=d: guarded(
+                                lambda: _delete_dialog(d, reload))).props("flat color=negative")
             with ui.row().classes("w-full items-center gap-3"):
                 with ui.row().classes("epi-search"):
                     ui.icon("search").classes("text-gray-400 shrink-0")

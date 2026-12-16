@@ -2,10 +2,11 @@
 
 from datetime import date
 
+import pytest
 from nicegui import ui
 
 from app.benchmarks.actions import CheckReport
-from app.benchmarks.errors import NotFound
+from app.benchmarks.errors import Conflict, Forbidden, NotFound
 from app.ui import benchmarks_page
 from tests.ui_harness import button, click, labels, render
 
@@ -21,6 +22,7 @@ DRAFT = {
     "history_end": None, "test_start": date(2022, 2, 1), "test_end": date(2022, 2, 28),
     "input_filename": "input.parquet", "entry_count": 0, "data_commit": None,
 }
+PUBLISHED = {**DRAFT, "materialized": '{"draft_qid": "Q1792274309877"}'}
 DATASETS = [{"qid": "Q1", "name": "Wastewater"}]
 
 
@@ -158,7 +160,7 @@ def test_anonymous_users_see_no_management_controls(monkeypatch):
     log = []
     out = _render(monkeypatch, draft_log=log)
     shown = {b.props.get("label") for b in out["find"](ui.button)}
-    assert not shown & {"New benchmark", "Edit", "Copy as draft", "Retire"}
+    assert not shown & {"New benchmark", "Edit", "Copy as draft", "Retire", "Publish draft", "Delete draft"}
     assert "Drafts" not in out["labels"] and "Draft A" not in out["labels"]
     assert log == []
 
@@ -307,7 +309,7 @@ def test_finalize_and_retire_and_copy_call_the_actions_and_recheck_the_login(mon
         await drain()
         expired_note()
         for label in ("Finalize", "Save", "Check against data", "Edit", "New benchmark", "Copy as draft", "Retire",
-                      "Retire benchmark"):
+                      "Retire benchmark", "Publish draft", "Delete draft"):
             btn = button(find, label)
             if btn is not None:
                 await click(btn, client)
@@ -392,30 +394,168 @@ def test_an_edit_during_a_pending_check_keeps_finalize_disabled(monkeypatch):
     assert f"Data commit: {COMMIT}" not in out["labels"]
 
 
-def test_a_draft_can_be_retired_after_a_confirmation_and_the_login_is_rechecked(monkeypatch):
+def test_a_draft_row_shows_its_qid_or_that_it_is_private(monkeypatch):
+    out = _render(monkeypatch, drafts=(PUBLISHED,), logged_in=True)
+    assert "Public · Q1792274309877" in out["labels"] and "Private" not in out["labels"]
+    assert button(out["find"], "Publish draft") is None and button(out["find"], "Delete draft") is not None
+    out = _render(monkeypatch, logged_in=True)
+    assert "Private" in out["labels"]
+    assert button(out["find"], "Publish draft") is not None and button(out["find"], "Delete draft") is not None
+
+
+def test_publish_and_delete_are_shown_only_to_users_who_may_use_them(monkeypatch):
+    from app.benchmarks import actions
+    others = {**DRAFT, "created_by": 999}
+    out = _render(monkeypatch, drafts=(others,), logged_in=True)          # an admin: may delete, may not publish
+    assert button(out["find"], "Publish draft") is None and button(out["find"], "Delete draft") is not None
+    monkeypatch.setattr(actions, "may_change", lambda row, user: False)
+    out = _render(monkeypatch, drafts=(others,), logged_in=True)
+    assert button(out["find"], "Delete draft") is None
+
+
+def test_publishing_a_private_draft_is_confirmed_as_permanent_and_the_login_is_rechecked(monkeypatch):
+    calls, reloads = [], []
+    monkeypatch.setattr(benchmarks_page.bactions, "publish_draft", lambda i, by: calls.append((i, by.id)) or "Q2")
+    monkeypatch.setattr(benchmarks_page.ui.navigate, "reload", lambda: reloads.append(1))
+    notes = _notes(monkeypatch)
+
+    async def scenario(out, client, find, drain):
+        await click(button(find, "Publish draft"), client)
+        out["confirm"] = labels(find)
+        assert calls == []
+        monkeypatch.setattr(benchmarks_page, "_is_logged_in", lambda: False)
+        await click(button(find, "Publish"), client)
+        await drain()
+        out["blocked"] = list(calls)
+        monkeypatch.setattr(benchmarks_page, "_is_logged_in", lambda: True)
+        await click(button(find, "Publish"), client)
+        await drain()
+
+    out = _render(monkeypatch, logged_in=True, after=scenario)
+    assert ("Publish Draft A? Its name, description and definition become public in the data hub. Publishing is "
+            "permanent: the history stays retrievable, also after you delete the draft.") in out["confirm"]
+    assert out["blocked"] == [] and notes[-1][1]["type"] == "warning"
+    assert calls == [(7, 1)] and reloads
+
+
+def test_deleting_a_published_draft_is_confirmed_with_the_history_and_the_login_is_rechecked(monkeypatch):
     calls = []
-    monkeypatch.setattr(benchmarks_page.bactions, "retire", lambda i, by: calls.append(i))
+    monkeypatch.setattr(benchmarks_page.bactions, "delete_draft", lambda i, by: calls.append(i))
     monkeypatch.setattr(benchmarks_page.ui.navigate, "reload", lambda: None)
     notes = _notes(monkeypatch)
 
     async def scenario(out, client, find, drain):
-        draft_retire = _retire_buttons(find)[0]                  # drafts are listed before final benchmarks
-        await click(draft_retire, client)
-        await drain()
-        out["confirm_text"] = labels(find)
+        await click(button(find, "Delete draft"), client)
+        out["confirm"] = labels(find)
         assert calls == []
         monkeypatch.setattr(benchmarks_page, "_is_logged_in", lambda: False)
-        await click(button(find, "Retire draft"), client)
+        await click(button(find, "Delete"), client)
         await drain()
         out["blocked"] = list(calls)
         monkeypatch.setattr(benchmarks_page, "_is_logged_in", lambda: True)
-        await click(button(find, "Retire draft"), client)
+        await click(button(find, "Delete"), client)
         await drain()
 
-    out = _render(monkeypatch, logged_in=True, after=scenario)
-    assert "Retire this draft? It disappears from the list." in out["confirm_text"]
+    out = _render(monkeypatch, drafts=(PUBLISHED,), logged_in=True, after=scenario)
+    assert "Delete Draft A? It is removed from the catalog, but its history stays retrievable." in out["confirm"]
     assert out["blocked"] == [] and notes[-1][1]["type"] == "warning"
     assert calls == [7]
+
+
+def test_deleting_a_private_draft_does_not_mention_the_catalog(monkeypatch):
+    async def scenario(out, client, find, drain):
+        await click(button(find, "Delete draft"), client)
+        out["confirm"] = labels(find)
+
+    out = _render(monkeypatch, logged_in=True, after=scenario)
+    assert "Delete Draft A? It disappears from the list." in out["confirm"]
+
+
+@pytest.mark.parametrize("action, draft, open_label, confirm_label, generic", [
+    ("publish_draft", DRAFT, "Publish draft", "Publish", "Could not publish the draft."),
+    ("delete_draft", PUBLISHED, "Delete draft", "Delete", "Could not delete the draft."),
+    ("retire", None, "Retire", "Retire benchmark", "Could not retire the benchmark."),
+])
+@pytest.mark.parametrize("raised", [Conflict("finalize it again"), Forbidden("not yours"), NotFound("gone"),
+                                    RuntimeError("db.internal")])
+def test_a_refused_action_shows_its_message_and_an_unexpected_error_does_not(
+        monkeypatch, action, draft, open_label, confirm_label, generic, raised):
+    def fail(i, by):
+        raise raised
+
+    monkeypatch.setattr(benchmarks_page.bactions, action, fail)
+
+    async def scenario(out, client, find, drain):
+        await click(button(find, open_label), client)
+        await click(button(find, confirm_label), client)
+        await drain()
+        out["labels"] = labels(find)
+
+    out = _render(monkeypatch, drafts=(draft,) if draft else (), logged_in=True, after=scenario)
+    expected = generic if isinstance(raised, RuntimeError) else str(raised)
+    assert expected in out["labels"]
+    assert "db.internal" not in out["labels"]
+
+
+@pytest.mark.parametrize("raised, message", [
+    (Conflict("its creator must publish it first"), "its creator must publish it first"),
+    (Forbidden("not yours"), "not yours"),
+    (NotFound("gone"), "gone"),
+    (RuntimeError("db.internal"), "Could not copy the benchmark."),
+])
+def test_a_refused_copy_shows_its_message(monkeypatch, raised, message):
+    def fail(i, created_by=None):
+        raise raised
+
+    monkeypatch.setattr(benchmarks_page.bactions, "copy_as_draft", fail)
+    notes = _notes(monkeypatch)
+
+    async def scenario(out, client, find, drain):
+        await click(button(find, "Copy as draft"), client)
+        await drain()
+
+    _render(monkeypatch, logged_in=True, after=scenario)
+    assert notes == [(message, {"type": "negative"})]
+
+
+@pytest.mark.parametrize("raised", [Conflict("finalize it again"), Forbidden("not yours")])
+def test_a_refused_finalization_shows_its_message(monkeypatch, raised):
+    monkeypatch.setattr(benchmarks_page.bactions, "update_draft", lambda i, by, **kw: None)
+    monkeypatch.setattr(benchmarks_page.bactions, "check", lambda i: _report())
+
+    def fail(i, expected_commit=None, by=None):
+        raise raised
+
+    monkeypatch.setattr(benchmarks_page.bactions, "finalize", fail)
+
+    async def scenario(out, client, find, drain):
+        _datasets(monkeypatch)
+        await click(button(find, "Edit"), client)
+        await click(button(find, "Check against data"), client)
+        await drain()
+        await click(button(find, "Finalize"), client)
+        await click(button(find, "Freeze benchmark"), client)
+        await drain()
+        out["labels"] = labels(find)
+
+    out = _render(monkeypatch, logged_in=True, after=scenario)
+    assert str(raised) in out["labels"]
+
+
+@pytest.mark.parametrize("drafts, open_label, note", [
+    ((), "New benchmark",
+     "The draft will be public as soon as you save or check it. Its history stays retrievable, also after you delete it."),
+    ((PUBLISHED,), "Edit", "This draft is public. Saved changes appear in the data hub."),
+    ((DRAFT,), "Edit", "This draft is private. Finalizing makes it public."),
+])
+def test_the_form_says_whether_the_draft_is_public(monkeypatch, drafts, open_label, note):
+    async def scenario(out, client, find, drain):
+        _datasets(monkeypatch)
+        await click(button(find, open_label), client)
+        out["labels"] = labels(find)
+
+    out = _render(monkeypatch, drafts=drafts, logged_in=True, after=scenario)
+    assert note in out["labels"]
 
 
 def test_the_list_page_shows_the_api_box(monkeypatch):
