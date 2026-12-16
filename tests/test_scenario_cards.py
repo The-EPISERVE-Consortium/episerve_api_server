@@ -34,7 +34,9 @@ PATHOGEN_CARD = json.dumps({
 
 
 def package(qid=QID, status="draft", **extra):
-    extras = {"qid": qid, "card_status": status, "card_version": "0.1.0", "scenario_id": "covid-delta-homogeneous-1m",
+    extras = {"qid": qid, "card_status": status, "card_version": "1.0",
+              "card_releases": json.dumps([{"version": "1.0", "commit": COMMIT, "sha256": "d" * 64}]
+                                          if status == "published" else []), "scenario_id": "covid-delta-homogeneous-1m",
               "start_date": "2021-08-01", "purpose": "sensitivity_analysis", "pathogen": "SARS-CoV-2",
               "pathogen_card_qid": PATHOGEN_QID, "pathogen_card_commit": PINNED, "subtype": "delta",
               "parameters": "infectious_period,latent_period,reproduction_number", "population": "1000000",

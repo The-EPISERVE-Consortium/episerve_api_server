@@ -6,7 +6,8 @@ touched. :func:`finish` then applies the rules every change must follow:
 
 - a new record, or a record whose content changed, is ``unchecked``;
 - a card with an unchecked record that is not excluded is a ``draft``;
-- ``card_version`` goes up: the minor number when records were added, the patch number otherwise;
+- a change of the card's content makes it a ``draft``; ``card_version`` changes only by publishing
+  (:mod:`app.card_releases`);
 - ``kernel.modified`` of the metadata record is the time of the change.
 
 The rules are the ones of the playbook "How to create and maintain a pathogen card".
@@ -293,24 +294,12 @@ def remove_subtype(document: dict, subtype_id: str) -> Change:
     return Change("remove-subtype", ["subtypes"])
 
 
-def publish(document: dict) -> Change:
-    """Release the card for use; refused while a record that is not excluded is unchecked."""
+def check_publishable(document: dict) -> None:
+    """EditError while a record that is not excluded or superseded is unchecked."""
     open_records = unchecked(document)
     if open_records:
         raise EditError(f"{len(open_records)} record(s) are unchecked: {', '.join(open_records[:10])}"
                         f"{' …' if len(open_records) > 10 else ''}. Check, exclude or supersede them first.")
-    if status(document) == "published":
-        return Change("publish", [])
-    return Change("publish", ["card"], status="published")
-
-
-def withdraw(document: dict, reason: str) -> Change:
-    """Set a published card back to draft, e.g. when an error was found; the reason goes into the history."""
-    if not isinstance(reason, str) or not reason.strip():
-        raise EditError("Say why the card is withdrawn.")
-    if status(document) == "draft":
-        return Change("withdraw", [])
-    return Change("withdraw", ["card"], status="draft", note=reason.strip())
 
 
 def replace(stored: dict, new) -> tuple[dict, Change]:
@@ -368,18 +357,15 @@ def _next_free(stored: dict, result: dict) -> str:
 
 # --- bookkeeping ---
 
-def finish(document: dict, fdo: dict, change: Change, at: str | None = None) -> str | None:
+def finish(document: dict, fdo: dict, change: Change, at: str | None = None, *,
+           content_changed: bool = True) -> str | None:
     """Apply the rules after a change that touched something. Returns the status change, e.g. ``published -> draft``."""
     if not change.records:
         return None
     meta = document.setdefault("card", {})
     before = status(document)
-    if change.status:
-        meta["status"] = change.status
-    elif unchecked(document):
+    if content_changed:
         meta["status"] = "draft"
-    if not change.review_only:
-        meta["card_version"] = bump(meta.get("card_version"), minor=change.added)
     fdo.setdefault("kernel", {})["modified"] = at or now()
     after = status(document)
     return f"{before} -> {after}" if before != after else None
@@ -400,7 +386,7 @@ def name_card_spec(fdo: dict) -> None:
 
 def new_card(name: str, display_name: str, description: str, license_id: str, card: dict,
              at: str | None = None) -> tuple[str, dict, dict, Change]:
-    """A new card and its FDO: QID from the name, draft, version 0.1.0, every record numbered and unchecked."""
+    """A new card and its FDO: QID from the name, draft without a version, every record numbered and unchecked."""
     for label, value in (("name", name), ("display_name", display_name), ("license", license_id)):
         if not isinstance(value, str) or not value.strip():
             raise EditError(f"{label} is required.")
@@ -413,7 +399,7 @@ def new_card(name: str, display_name: str, description: str, license_id: str, ca
         raise EditError("A card needs at least one record.")
     qid = pathogen_card_qid(name)
     at = at or now()
-    document = {"conformsTo": CONFORMS_TO, "card": {"card_version": FIRST_VERSION, "status": "draft"},
+    document = {"conformsTo": CONFORMS_TO, "card": {"status": "draft"},
                 **{k: copy.deepcopy(v) for k, v in card.items() if k not in ("conformsTo", "card", "records")},
                 "records": []}
     ids = add_records(document, new_records).records

@@ -35,13 +35,15 @@ class Model(BaseModel):
 
 
 class PathogenCard(BaseModel):
-    """A pathogen card as the catalog lists it."""
+    """A pathogen card as the catalog lists it: its latest published version, or its working state before the first one."""
 
     qid: str
     name: str
     description: str = ""
-    status: str                          # draft or published
-    card_version: str = ""
+    status: str                          # draft, published or (a version read by number or commit) withdrawn
+    card_version: str = ""               # the published version, e.g. 1.1; empty for a draft that was never published
+    releases: list[dict[str, Any]] = []  # the published versions, oldest first: version, commit, sha256, published_at, withdrawn
+    unpublished_changes: bool = False    # the card was changed after its latest published version
     species: str = ""
     ncbi_taxon: str = ""
     subtypes: list[str] = []
@@ -66,13 +68,15 @@ class PathogenCardDocument(PathogenCard):
 
 
 class ScenarioCard(BaseModel):
-    """A scenario card as the catalog lists it."""
+    """A scenario card as the catalog lists it: its latest published version, or its working state before the first one."""
 
     qid: str
     name: str
     description: str = ""
-    status: str                          # draft or published
-    card_version: str = ""
+    status: str                          # draft, published or (a version read by number or commit) withdrawn
+    card_version: str = ""               # the published version, e.g. 1.1; empty for a draft that was never published
+    releases: list[dict[str, Any]] = []  # the published versions, oldest first: version, commit, sha256, published_at, withdrawn
+    unpublished_changes: bool = False    # the card was changed after its latest published version
     scenario_id: str = ""
     start_date: str = ""
     data_cutoff: str = ""
@@ -216,6 +220,11 @@ class PathogenCardReason(BaseModel):
     reason: str
 
 
+class CardWithdraw(BaseModel):
+    version: str                         # the published version to withdraw, e.g. 1.0
+    reason: str
+
+
 class PathogenCardSupersede(BaseModel):
     by: str                              # the id of the record that replaces it
 
@@ -242,6 +251,8 @@ class PathogenCardChange(BaseModel):
     card_version: str = ""
     status: str
     status_changed: str | None = None    # e.g. "published -> draft"
+    releases: list[dict[str, Any]] = []  # the published versions of the card
+    release: dict[str, Any] | None = None    # with publish: the version; cite it as qid + version + commit
     operation: str
     changed: list[str] = []              # ids of the records added or changed ("card", "subtypes" for others)
     valid: bool
@@ -290,6 +301,8 @@ class ScenarioCardChange(BaseModel):
     card_version: str = ""
     status: str
     status_changed: str | None = None    # e.g. "draft -> published"
+    releases: list[dict[str, Any]] = []  # the published versions of the card
+    release: dict[str, Any] | None = None    # with publish: the version; cite it as qid + version + commit
     operation: str
     valid: bool
     issues: list[dict[str, Any]] = []    # warnings (a change with errors is refused)

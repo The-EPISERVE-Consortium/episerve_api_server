@@ -25,12 +25,36 @@ scenario's id never changes. A scenario that pins a pathogen card names it in th
 every hour, and the API server starts it after each change. lakeFS does not collect garbage in
 `pathogen-cards` and `scenario-cards`, so pinned commits stay readable.
 
+## Versions
+
+A card is edited in place and published in versions.
+
+- **Draft**: the card has never been published. It is visible, with `status=draft` or `all`.
+- **Publishing** freezes the card as it is as the next version: `1.0` first, then `1.1` (`?bump=minor`, the
+  default) or `2.0` (`?bump=major`). A published version never changes.
+- **Editing** a published card changes only the working state. The card file becomes `draft`, the published
+  versions stay, and the catalog says `unpublished_changes`. Title, description and licence are not part of a version.
+- **Withdrawing** marks one version as not to be used, with a reason (`{"version": "1.0", "reason": "..."}`). It stays
+  readable, so references to it keep working. A withdrawal cannot be undone, and a version number is never reused.
+
+The versions are recorded in the card's metadata record as `profile.episerveReleases`: per version `version`, the
+lakeFS `commit` that holds it, the `sha256` of the card file there, `published_at` and, if withdrawn, `withdrawn`
+(`at`, `reason`). Publishing makes two commits: the card marked `published` with its `card_version`, then this entry
+naming that commit. If the second one fails, publishing again completes it. The list is read from the record at the
+head. Both kinds of card use the same code, `app/card_releases.py`.
+
+To cite a version give the QID, the version and the commit, e.g. `Q2455992909918`, version `1.1`, commit `c3d4…`.
+
+A scenario is published only if the pathogen card it pins is pinned at a published version that is not withdrawn:
+`pathogen.card` then names `version`, and `commit` and `sha256` are those of that version. If the pinned version is
+withdrawn later, the scenario stays readable and its `issues` carry a warning with the reason.
+
 ## Reading
 
 | Endpoint | What it returns |
 |---|---|
-| `GET /scenario-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
-| `GET /scenario-cards/{qid}?version=` | one card, read through DOIP, with its validation result; `document` holds the title and URL of its PDF, if it has one |
+| `GET /scenario-cards?status=` | the cards in the catalog: `published` (at least one version that is not withdrawn; default), `draft` (none) or `all` |
+| `GET /scenario-cards/{qid}?release=` or `?version=` | one card with its validation result and its `releases`: by default the latest published version, before the first one the working state; `release=1.1`, `release=working` or `version=<commit>` for another one. `document` holds the title and URL of its PDF, if it has one |
 | `GET /scenario-cards/{qid}/pdf?version=` | the PDF of the card (`404` if it has none) |
 | `GET /scenario-cards/{qid}/pdf/preview.png?version=` | the first page of the PDF as a PNG, 600 pixels wide (`422` if it cannot be rendered); the catalog shows it next to the summary |
 
@@ -67,23 +91,23 @@ and subtype. Pinning a draft pathogen card is a warning.
 | `PATCH /scenario-cards/{qid}` | change `display_name`, `description` or `license` of the catalog entry |
 | `PUT /scenario-cards/{qid}/pdf?title=&base=` | attach a PDF (the request body, `application/pdf`, at most 20 MiB) or replace the one there |
 | `DELETE /scenario-cards/{qid}/pdf?base=` | remove the PDF |
-| `POST /scenario-cards/{qid}/publish` | release the card for use |
-| `POST /scenario-cards/{qid}/withdraw` | set it back to draft, with `{reason}` |
+| `POST /scenario-cards/{qid}/publish?bump=` | publish the card as it is as its next version (`minor` or `major`) |
+| `POST /scenario-cards/{qid}/withdraw` | withdraw one published version, with `{version, reason}` |
 | `GET /scenario-cards/{qid}/history` | who changed it, when, in which version |
 
 The server keeps these rules:
 
 - The QID comes from `scenario-card-<scenario.id>`; `scenario.id` cannot change.
-- A new card is a `draft` with `card_version` 0.1.0; `status` and `card_version` in a sent card are
+- A new card is a `draft` without a `card_version`; `status` and `card_version` in a sent card are
   ignored.
-- Only publish and withdraw change the status. The author decides; there is no review.
-- A new card document raises the minor version, a change of the catalog entry the patch version;
-  publish and withdraw keep it.
+- A change of the card or of its PDF makes it a `draft`; a change of title, description or licence does not.
+  An upload that changes nothing makes no commit.
+- Versions are made by publishing. The author decides; there is no review.
 - The record's `prov:wasDerivedFrom` follows the pin; `kernel.modified` is the time of the change.
 - A `base` older than the head is refused with `409` if the card changed since then.
 
 Commits carry the user and the operation (`create`, `replace`, `update`, `publish`, `withdraw`, `document`,
-`document-remove`).
+`document-remove`, `release`).
 
 ## The PDF of a card
 
@@ -95,6 +119,6 @@ card has no PDF, you attach it afterwards. The upload is checked for size (20 Mi
 with `%PDF-`, nothing more.
 
 The PDF is informal. It is not pinned and not compared with the card, so it can drift away from it: the author is
-responsible for keeping the two in step. A new PDF is a new card document (minor version); every version of the
+responsible for keeping the two in step. A new PDF makes the card a draft; every version of the
 card keeps the PDF it had (`GET .../pdf?version=`). Replacing the card with `PUT .../document` must keep
 `scenario.document` as it is (the title may change); to drop the PDF use `DELETE .../pdf`.

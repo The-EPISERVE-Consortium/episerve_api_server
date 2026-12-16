@@ -99,7 +99,7 @@ def test_writes_need_the_right(lake):
 def test_create_makes_a_numbered_unchecked_draft(lake):
     answer = create(lake)
     qid = answer["qid"]
-    assert answer["status"] == "draft" and answer["card_version"] == "0.1.0" and answer["valid"]
+    assert answer["status"] == "draft" and answer["card_version"] == "" and answer["valid"]
     assert answer["version"] == lake.head and answer["sync"] == "started" and answer["card"] is None
     card = lake.card(qid)
     assert all(r["review"] == "unchecked" for r in card["records"]) and card["records"][0]["id"] == "ev-0001"
@@ -159,7 +159,7 @@ def test_review_then_publish(lake):
     assert refused.status_code == 422 and "unchecked" in refused.json()["detail"]
     answer = publish_all(lake, qid)
     assert answer["status"] == "published" and answer["status_changed"] == "draft -> published"
-    assert answer["card_version"] == "0.1.1"
+    assert answer["card_version"] == "1.0"
     assert lake.card(qid)["card"]["status"] == "published"
 
 
@@ -171,7 +171,7 @@ def test_adding_to_a_published_card_makes_it_a_draft(lake):
     answer = response.json()
     n = len(CONTENT["records"])
     assert response.status_code == 200 and answer["changed"] == [f"ev-{n + 1:04d}"]
-    assert answer["status_changed"] == "published -> draft" and answer["card_version"] == "0.2.0"
+    assert answer["status_changed"] == "published -> draft" and answer["card_version"] == "1.0"
 
 
 def test_update_exclude_include(lake):
@@ -273,13 +273,13 @@ def test_a_change_made_by_hand_meanwhile_is_a_conflict(lake, monkeypatch):
 def test_withdraw_and_history(lake):
     qid = create(lake)["qid"]
     publish_all(lake, qid)
-    assert client.post(f"/pathogen-cards/{qid}/withdraw", json={"reason": " "},
+    assert client.post(f"/pathogen-cards/{qid}/withdraw", json={"version": "1.0", "reason": " "},
                        headers=bearer(EDITOR)).status_code == 422
-    answer = client.post(f"/pathogen-cards/{qid}/withdraw", json={"reason": "error found"},
+    answer = client.post(f"/pathogen-cards/{qid}/withdraw", json={"version": "1.0", "reason": "error found"},
                          headers=bearer(EDITOR)).json()
-    assert answer["status_changed"] == "published -> draft"
+    assert answer["releases"][0]["withdrawn"]["reason"] == "error found"
     history = client.get(f"/pathogen-cards/{qid}/history", headers=bearer(EDITOR)).json()
-    assert [h["operation"] for h in history] == ["withdraw", "publish", "review", "create"]
+    assert [h["operation"] for h in history] == ["withdraw", "release", "publish", "review", "create"]
     one = client.get(f"/pathogen-cards/{qid}/history?record=ev-0001", headers=bearer(EDITOR)).json()
     assert [h["operation"] for h in one] == ["review", "create"]
     assert client.get(f"/pathogen-cards/{qid}/history").status_code == 401

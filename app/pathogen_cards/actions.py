@@ -22,6 +22,7 @@ from typing import Callable
 
 from episerve_specs import validate
 
+from app import card_releases
 from app.clients import prefect as prefect_client
 from app.config import settings
 from app.pathogen_cards import edit, store
@@ -73,7 +74,8 @@ def _check_base(qid: str, base: str, current: dict, current_fdo: dict, scope) ->
         raise Conflict(f"The card is not there at version {base}.")
     then = _parse(card_raw, "card")
     if scope == "card":
-        if _parse(fdo_raw, "metadata record").get("profile") != current_fdo.get("profile"):
+        if card_releases.without_releases(_parse(fdo_raw, "metadata record").get("profile")) != \
+                card_releases.without_releases(current_fdo.get("profile")):
             raise Conflict(f"The title, description or licence changed since version {base}. Download it again.")
         if then != current:
             ids = _changed_ids(then, current)
@@ -168,7 +170,7 @@ def _answer(qid, card, fdo, change, version, status_changed, valid, issues, dry_
     answer = {
         "qid": qid, "version": version,
         "card_version": edit._dict(card.get("card")).get("card_version", ""),
-        "status": edit.status(card), "status_changed": status_changed,
+        "status": edit.status(card), "status_changed": status_changed, "releases": card_releases.of(fdo),
         "operation": change.operation, "changed": change.records,
         "valid": valid, "issues": shown, "other_warnings": others, "dry_run": dry_run, "sync": sync,
     }
@@ -194,10 +196,11 @@ def change(qid: str, user, operation: Callable[[dict, dict], tuple[dict, Change]
         if base and base != head:
             _check_base(qid, base, card, fdo, scope)
         card, fdo = copy.deepcopy(card), copy.deepcopy(fdo)
+        before = copy.deepcopy(card_releases.content_of(card))
         result = operation(card, fdo)
         if isinstance(result, tuple):
             card, result = result
-        status_changed = edit.finish(card, fdo, result)
+        status_changed = edit.finish(card, fdo, result, content_changed=card_releases.content_of(card) != before)
         edit.name_card_spec(fdo)                 # a record written before the card spec was named on it
         valid, issues = _validate(card, fdo)
         if not result.records:      # nothing to do: no commit, no new version
@@ -245,3 +248,47 @@ def history(qid: str, record_id: str | None = None) -> list[dict]:
         # commits made by hand (lakectl) carry no metadata: they may have changed any record
         entries = [e for e in entries if record_id in e["records"] or not e["operation"]]
     return entries
+
+
+def publish(qid: str, user, bump: str = "minor", *, dry_run: bool = False) -> dict:
+    """Publish the card at the head as its next version (:func:`app.card_releases.publish`)."""
+    qid = qid.upper()
+
+    def check(card: dict, fdo: dict) -> list[dict]:
+        edit.check_publishable(card)
+        valid, issues = _validate(card, fdo)
+        if not valid:
+            raise Invalid(issues)
+        return []
+
+    def commit(card: dict, fdo: dict, raw: bytes, operation: str, version: str) -> tuple[str, bytes]:
+        edit.name_card_spec(fdo)
+        new = _commit(qid, card, fdo, Change(operation, ["card"], note=version), user, raw)
+        return new, store.read_raw(qid, new)[1]
+
+    with _lock(qid):
+        head = store.head()
+        card, fdo, raw = _load(qid, head)
+        before = edit.status(card)
+        done = card_releases.publish(card, fdo, raw, head, bump, check=check, commit=commit, dry_run=dry_run)
+    release, card, fdo = done["release"], done["card"], done["fdo"]
+    after = edit.status(card)
+    change_ = Change("publish", [])
+    sync = "not started (dry run)" if dry_run else (_start_sync() if done["published"] else "not needed")
+    answer = _answer(qid, card, fdo, change_, release["commit"],
+                     f"{before} -> {after}" if before != after else None, True, [], dry_run, sync)
+    return {**answer, "release": release}
+
+
+def withdraw(qid: str, user, version: str, reason: str, *, dry_run: bool = False) -> dict:
+    """Mark one published version as not to be used. The card itself is not touched."""
+    qid = qid.upper()
+    with _lock(qid):
+        head = store.head()
+        card, fdo, raw = _load(qid, head)
+        fdo = card_releases.withdraw(fdo, version, reason)
+        commit = head
+        if not dry_run:
+            commit = _commit(qid, card, fdo, Change("withdraw", ["card"], note=f"{version}: {reason.strip()}"), user, raw)
+    return _answer(qid, card, fdo, Change("withdraw", []), commit, None, True, [], dry_run,
+                   "not started (dry run)" if dry_run else _start_sync())

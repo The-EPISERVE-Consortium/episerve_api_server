@@ -14,12 +14,14 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
 
+from app import card_releases
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
 from app.pathogen_cards import actions, edit, model_parameters, store
 from app.publications import actions as publication_actions
 from app.schemas import (
+    CardWithdraw,
     PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
     PathogenCardHistoryEntry, PathogenCardModelOverview, PathogenCardModelParameters, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
 )
@@ -66,6 +68,11 @@ def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+_RELEASE = Query(None, pattern=r"^([0-9]+\.[0-9]+|working)$",
+                 description="the published version to read, e.g. 1.1, or 'working' for the card as it is now "
+                             "(default: the latest published version; before the first one, the working state)")
+
+
 def _catalog() -> list[dict]:
     try:
         return ckan_client.list_pathogen_cards()
@@ -86,14 +93,33 @@ def _require_open(qid: str, fdo: dict, user: User | None) -> None:
         raise HTTPException(status_code=403, detail="access to this pathogen card is restricted")
 
 
-def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
+def _commit_of(entry: dict, release: str) -> str:
+    """The commit that holds a published version, or the head for ``working``."""
+    try:
+        if release == "working":
+            return store.head()
+        found = next((r for r in entry.get("releases", []) if r["version"] == release), None)
+        if found is None:       # published a moment ago: the catalog follows the record with some delay
+            fdo_raw = store.read_raw(entry["qid"], store.head())[0]
+            found = next((r for r in card_releases.of(json.loads(fdo_raw or b"{}")) if r["version"] == release), None)
+    except Exception as e:
+        logger.warning("lakeFS error: %s", e)
+        raise HTTPException(status_code=502, detail="lakeFS error")
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"the card has no published version {release}")
+    return found["commit"]
+
+
+def _read(qid: str, version: str | None, release: str | None = None) -> tuple[dict, dict, str]:
     """The catalog entry of a card, its document and the commit it was read at."""
     entry = next((c for c in _catalog() if c["qid"].upper() == qid.upper()), None)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"unknown pathogen card '{qid}'")
     if entry["access"] == "restricted":
         raise HTTPException(status_code=403, detail="access to this pathogen card is restricted")
-    version = version or entry["version"] or None
+    if version and release:
+        raise HTTPException(status_code=422, detail="give version (a commit) or release, not both")
+    version = _commit_of(entry, release) if release else version or entry["version"] or None
     try:
         content = doip_client.fetch_component(entry["qid"], CARD_FILE, version=version)
     except Exception as e:
@@ -107,12 +133,11 @@ def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
         document = None
     if not isinstance(document, dict):
         raise HTTPException(status_code=502, detail="the card is not a JSON object")
+    found = card_releases.of_content(entry.get("releases", []), version or "", content)
+    entry = {**entry, "status": card_releases.status_of(found), "card_version": found["version"] if found else ""}
     return entry, document, version or ""
 
 
-def _status(document: dict) -> str:
-    """The status in the document; anything but ``published`` counts as a draft."""
-    return "published" if _dict(document.get("card")).get("status") == "published" else "draft"
 
 
 @router.get("", response_model=list[PathogenCard])
@@ -122,11 +147,11 @@ def get_pathogen_cards(status: Literal["published", "draft", "all"] = "published
 
 
 @router.get("/{qid}", response_model=PathogenCardDocument)
-def get_pathogen_card(qid: str, version: str | None = _VERSION):
+def get_pathogen_card(qid: str, version: str | None = _VERSION, release: str | None = _RELEASE):
     """One card with its document and the result of validating it. Drafts are served too; see ``status``."""
-    entry, document, version = _read(qid, version)
+    entry, document, version = _read(qid, version, release)
     result = validate(document, spec="pathogen-card").to_dict()
-    return {**entry, "status": _status(document), "version": version, "card": document,
+    return {**entry, "version": version, "card": document,
             "valid": result["valid"], "issues": result["issues"], "categories": CATEGORIES}
 
 
@@ -141,9 +166,10 @@ def get_evidence(
     population: Population | None = Query(None, description="only records about this clinical group, e.g. icu"),
     include_excluded: bool = Query(False, description="also return records that are not used (excluded or superseded)"),
     version: str | None = _VERSION,
+    release: str | None = _RELEASE,
 ):
     """The estimates of a card, each with its source. Check ``status``: a draft has not been reviewed."""
-    _, document, version = _read(qid, version)
+    entry, document, version = _read(qid, version, release)
     records = document.get("records")
     records = [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
     if not include_excluded:
@@ -161,28 +187,23 @@ def get_evidence(
         records = [r for r in records if _dict(r.get("context")).get("sex") == sex]
     if population:
         records = [r for r in records if _dict(r.get("context")).get("population") == population]
-    card_version = _dict(document.get("card")).get("card_version")
-    return {"qid": qid.upper(), "status": _status(document),
-            "card_version": card_version if isinstance(card_version, str) else "",
-            "version": version, "records": records, "categories": CATEGORIES}
+    return {**_card_at(qid, entry, version), "records": records, "categories": CATEGORIES}
 
 
-def _card_at(qid: str, document: dict, version: str) -> dict:
-    card_version = _dict(document.get("card")).get("card_version")
-    return {"qid": qid.upper(), "status": _status(document),
-            "card_version": card_version if isinstance(card_version, str) else "", "version": version}
+def _card_at(qid: str, entry: dict, version: str) -> dict:
+    return {"qid": qid.upper(), "status": entry["status"], "card_version": entry["card_version"], "version": version}
 
 
 @router.get("/{qid}/model-parameters", response_model=PathogenCardModelOverview)
-def get_model_parameter_overview(qid: str, version: str | None = _VERSION):
+def get_model_parameter_overview(qid: str, version: str | None = _VERSION, release: str | None = _RELEASE):
     """Which models the card can feed: each formalism, the inputs it needs and, per subtype, which are ready.
 
     Computed from the card at ``version`` on every request; nothing is stored.
     """
-    _, document, version = _read(qid, version)
+    entry, document, version = _read(qid, version, release)
     formalisms = [{**f, "url": f"/pathogen-cards/{qid.upper()}/model-parameters/{f['formalism']}"}
                   for f in model_parameters.overview(document)]
-    return {**_card_at(qid, document, version), "formalisms": formalisms}
+    return {**_card_at(qid, entry, version), "formalisms": formalisms}
 
 
 @router.get("/{qid}/model-parameters/{formalism}", response_model=PathogenCardModelParameters)
@@ -192,6 +213,7 @@ def get_model_parameters(
     subtype: str | None = Query(None, description="a subtype id of the card, or 'none' for records without one; "
                                                   "default: every subtype"),
     version: str | None = _VERSION,
+    release: str | None = _RELEASE,
 ):
     """The inputs of a formalism from the card: per subtype and input, the records that could fill it,
     its status, a suggestion when exactly one record can, warnings, and the rates derived from the
@@ -201,12 +223,12 @@ def get_model_parameters(
     if formalism not in model_parameters.FORMALISMS:
         raise HTTPException(status_code=404, detail=f"unknown formalism '{formalism}'; "
                                                     f"known: {', '.join(model_parameters.FORMALISMS)}")
-    _, document, version = _read(qid, version)
+    entry, document, version = _read(qid, version, release)
     try:
         result = model_parameters.for_formalism(document, formalism, subtype)
     except model_parameters.UnknownSubtype as e:
         raise HTTPException(status_code=422, detail=str(e))
-    return {**_card_at(qid, document, version), **result}
+    return {**_card_at(qid, entry, version), **result}
 
 
 # --- writing ---
@@ -338,17 +360,20 @@ def review_records(request: PathogenCardReview, qid: str = _QID, base: str | Non
 
 
 @router.post("/{qid}/publish", response_model=PathogenCardChange)
-def publish_card(qid: str = _QID, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
-    """Release the card for use. Refused while a record in use (not excluded or superseded) is unchecked."""
-    return _run(lambda: actions.change(qid, user, lambda c, f: edit.publish(c), scope=[], dry_run=dry_run))
+def publish_card(qid: str = _QID, bump: Literal["minor", "major"] = Query(
+        "minor", description="1.0 -> 1.1 (minor) or 2.0 (major); the first version is 1.0"),
+        dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Publish the card as it is now as its next version. Refused while a record in use (not excluded or
+    superseded) is unchecked. ``release`` in the answer is the version with its commit; published versions never change."""
+    return _run(lambda: actions.publish(qid, user, bump, dry_run=dry_run))
 
 
 @router.post("/{qid}/withdraw", response_model=PathogenCardChange)
-def withdraw_card(request: PathogenCardReason, qid: str = _QID, dry_run: bool = _DRY_RUN,
+def withdraw_card(request: CardWithdraw, qid: str = _QID, dry_run: bool = _DRY_RUN,
                   user: User = Depends(_writer)):
-    """Set a published card back to draft; the reason goes into the history."""
-    return _run(lambda: actions.change(qid, user, lambda c, f: edit.withdraw(c, request.reason),
-                                       scope=[], dry_run=dry_run))
+    """Withdraw one published version: it stays readable and is marked as not to be used, with the reason. This
+    cannot be undone. The card and its other versions are not touched."""
+    return _run(lambda: actions.withdraw(qid, user, request.version, request.reason, dry_run=dry_run))
 
 
 @router.get("/{qid}/document", response_model=PathogenCardStored)

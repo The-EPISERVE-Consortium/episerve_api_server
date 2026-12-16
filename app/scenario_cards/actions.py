@@ -6,9 +6,10 @@ and a pinned pathogen card is in ``pathogen-cards`` at the pinned commit with th
 the records the scenario names (:func:`episerve_specs.check_scenario_pathogen_card`).
 
 The server keeps these rules: the QID comes from the scenario's id, which never changes; a new card is a
-draft with version 0.1.0; status changes only by publish and withdraw (the author decides, there is no
-review); a new card document raises the minor version, a change of the catalog entry the patch version;
-the record's ``prov:wasDerivedFrom`` names the pinned pathogen card.
+draft; a change of its content makes it a draft again; versions are made by publishing and marked by
+withdrawing (:mod:`app.card_releases`, the author decides, there is no review); a scenario is published only
+if its pin names a published version of the pathogen card; the record's ``prov:wasDerivedFrom`` names the
+pinned pathogen card.
 
 Concurrent writes: one lock in this process (the API server runs one replica) and a check just before
 the commit that nobody else (e.g. ``lakectl``) changed the card meanwhile. A request may name the
@@ -26,10 +27,11 @@ from dataclasses import dataclass
 
 from episerve_specs import check_scenario_document, check_scenario_pathogen_card, scenario_card_qid, validate
 
+from app import card_releases
 from app.clients import prefect as prefect_client
 from app.config import settings
 from app.pathogen_cards import store as pathogen_store
-from app.pathogen_cards.edit import Conflict, EditError, NotFound, bump, now
+from app.pathogen_cards.edit import Conflict, EditError, NotFound, now
 from app.qid import check_free
 from app.scenario_cards import store
 
@@ -37,7 +39,6 @@ log = logging.getLogger(__name__)
 
 CONFORMS_TO = "https://api.episerve.zib.de/schemas/scenario-card/v1.json"
 FDO_CONFORMS_TO = "https://api.episerve.zib.de/schemas/fdo/v1.json"
-FIRST_VERSION = "0.1.0"
 HEADER_FIELDS = ("display_name", "description", "license")
 MAX_PDF_BYTES = 20 * 1024 * 1024
 
@@ -56,8 +57,6 @@ class Invalid(EditError):
 @dataclass
 class Change:
     operation: str
-    minor: bool = False         # a new card document: minor version; False: patch version
-    bump: bool = True           # False: publish or withdraw, the version stays
     note: str = ""
     document: bytes | None = None   # a PDF to store with the card
     remove_document: bool = False   # delete the stored PDF
@@ -164,7 +163,7 @@ def _content(card) -> dict:
 
 def new_card(display_name: str, description: str, license_id: str, card: dict,
              at: str | None = None) -> tuple[str, dict, dict]:
-    """A new card and its record: QID from ``scenario-card-<scenario.id>``, draft, version 0.1.0."""
+    """A new card and its record: QID from ``scenario-card-<scenario.id>``, a draft without a version."""
     for label, value in (("display_name", display_name), ("license", license_id)):
         if not isinstance(value, str) or not value.strip():
             raise EditError(f"{label} is required.")
@@ -172,7 +171,7 @@ def new_card(display_name: str, description: str, license_id: str, card: dict,
     name = f"scenario-card-{_scenario_id(content)}"
     qid = scenario_card_qid(name)
     at = at or now()
-    document = {"conformsTo": CONFORMS_TO, "card": {"card_version": FIRST_VERSION, "status": "draft"}, **content}
+    document = {"conformsTo": CONFORMS_TO, "card": {"status": "draft"}, **content}
     fdo = {
         "@context": ["https://w3id.org/fdo/context/v1",
                      {"schema": "https://schema.org/", "prov": "http://www.w3.org/ns/prov#",
@@ -204,7 +203,7 @@ def replace(card: dict, fdo: dict, new: dict) -> tuple[dict, Change]:
         raise EditError(f"scenario.id cannot change (it is '{_scenario_id(card)}'); a new scenario needs a new card.")
     document = {"conformsTo": CONFORMS_TO, "card": copy.deepcopy(_dict(card.get("card"))), **content}
     _derived_from(fdo, document)
-    return document, Change("replace", minor=True)
+    return document, Change("replace")
 
 
 def update_header(fdo: dict, fields: dict) -> Change:
@@ -257,7 +256,7 @@ def attach_document(card: dict, fdo: dict, data: bytes, title: str | None) -> Ch
     _components(fdo).append({"@id": f"components/{store.DOCUMENT_FILE}", "componentId": store.DOCUMENT_FILE,
                              "mediaType": "application/pdf", "contentSize": len(data),
                              "sha256": hashlib.sha256(data).hexdigest()})
-    return Change("document", minor=True, document=data)
+    return Change("document", document=data)
 
 
 def remove_document(card: dict, fdo: dict) -> Change:
@@ -265,23 +264,28 @@ def remove_document(card: dict, fdo: dict) -> Change:
         raise EditError("The card has no PDF.")
     card["scenario"].pop("document")
     _drop_document_component(fdo)
-    return Change("document-remove", minor=True, remove_document=True)
+    return Change("document-remove", remove_document=True)
 
 
-def publish(card: dict) -> Change:
-    if status(card) == "published":
-        raise EditError("The card is published already.")
-    card.setdefault("card", {})["status"] = "published"
-    return Change("publish", bump=False)
-
-
-def withdraw(card: dict, reason: str) -> Change:
-    if status(card) != "published":
-        raise EditError("Only a published card can be withdrawn.")
-    if not isinstance(reason, str) or not reason.strip():
-        raise EditError("A reason is required.")
-    card.setdefault("card", {})["status"] = "draft"
-    return Change("withdraw", bump=False, note=reason.strip())
+def check_pin(card: dict) -> None:
+    """EditError unless the pathogen card a scenario pins is a published version that is not withdrawn."""
+    pin = _pin(card)
+    if not pin:
+        return
+    qid, version = str(pin.get("qid", "")), pin.get("version")
+    if not version:
+        raise EditError(f"The pin of {qid} does not name a version. A scenario is published only on a published "
+                        f"version of its pathogen card: pin one (episerve pathogen-card pin {qid}).")
+    fdo_raw = pathogen_store.read_raw(qid, pathogen_store.head())[0]
+    releases = card_releases.of(_parse(fdo_raw, "metadata record of the pathogen card")) if fdo_raw else []
+    release = next((r for r in releases if r["version"] == version), None)
+    if release is None:
+        raise EditError(f"{qid} has no published version {version}.")
+    if (release["commit"], release["sha256"]) != (pin.get("commit"), pin.get("sha256")):
+        raise EditError(f"Version {version} of {qid} is at commit {release['commit']} with checksum "
+                        f"{release['sha256']}; the pin names something else.")
+    if release.get("withdrawn"):
+        raise EditError(f"Version {version} of {qid} is withdrawn: {_dict(release['withdrawn']).get('reason', '')}")
 
 
 # --- writing ---
@@ -308,6 +312,7 @@ def _commit(qid: str, card: dict, fdo: dict, change: Change, user, card_raw_read
 
 def _answer(qid, card, fdo, operation, version, status_changed, issues, dry_run, sync) -> dict:
     answer = {"qid": qid, "version": version, "card_version": _dict(card.get("card")).get("card_version", ""),
+              "releases": card_releases.of(fdo),
               "status": status(card), "status_changed": status_changed, "operation": operation,
               "valid": not any(i.get("severity") == "error" for i in issues), "issues": issues,
               "dry_run": dry_run, "sync": sync}
@@ -348,16 +353,21 @@ def change(qid: str, user, operation, *, base: str | None = None, dry_run: bool 
             then_fdo, then_card = store.read_raw(qid, base)
             if then_card is None or then_fdo is None:
                 raise Conflict(f"The card is not there at version {base}.")
-            if _parse(then_card, "card") != card or _parse(then_fdo, "metadata record").get("profile") != fdo.get("profile"):
+            if _parse(then_card, "card") != card or card_releases.without_releases(
+                    _parse(then_fdo, "metadata record").get("profile")) != card_releases.without_releases(fdo.get("profile")):
                 raise Conflict(f"The card changed since version {base}. Download it again.")
         before = status(card)
         card, fdo = copy.deepcopy(card), copy.deepcopy(fdo)
+        stored = copy.deepcopy((card, fdo))
         result = operation(card, fdo)
         if isinstance(result, tuple):
             card, result = result
-        meta = card.setdefault("card", {})
-        if result.bump:
-            meta["card_version"] = bump(meta.get("card_version"), minor=result.minor)
+        pdf = result.document is not None or result.remove_document
+        if (card, fdo) == stored and not pdf:       # nothing to do: no commit
+            valid, issues = _validate(card, fdo)
+            return _answer(qid, card, fdo, result.operation, head, None, issues, dry_run, "not needed")
+        if pdf or card_releases.content_of(card) != card_releases.content_of(stored[0]):
+            card.setdefault("card", {})["status"] = "draft"
         fdo.setdefault("kernel", {})["modified"] = now()
         after = status(card)
         status_changed = f"{before} -> {after}" if before != after else None
@@ -383,3 +393,45 @@ def document(qid: str, version: str | None = None) -> dict:
 def history(qid: str) -> list[dict]:
     """Who changed the card, when and in which version, newest first."""
     return store.history(qid.upper())
+
+
+def publish(qid: str, user, bump: str = "minor", *, dry_run: bool = False) -> dict:
+    """Publish the card at the head as its next version (:func:`app.card_releases.publish`)."""
+    qid = qid.upper()
+
+    def check(card: dict, fdo: dict) -> list[dict]:
+        check_pin(card)
+        valid, issues = _validate(card, fdo)
+        if not valid:
+            raise Invalid(issues)
+        return issues
+
+    def commit(card: dict, fdo: dict, raw: bytes, operation: str, version: str) -> tuple[str, bytes]:
+        new = _commit(qid, card, fdo, Change(operation, note=version), user, raw)
+        return new, store.read_raw(qid, new)[1]
+
+    with _lock:
+        head = store.head()
+        card, fdo, raw = _load(qid, head)
+        before = status(card)
+        done = card_releases.publish(card, fdo, raw, head, bump, check=check, commit=commit, dry_run=dry_run)
+    release, card, fdo = done["release"], done["card"], done["fdo"]
+    after = status(card)
+    sync = "not started (dry run)" if dry_run else (_start_sync() if done["published"] else "not needed")
+    answer = _answer(qid, card, fdo, "publish", release["commit"],
+                     f"{before} -> {after}" if before != after else None, done["issues"], dry_run, sync)
+    return {**answer, "release": release}
+
+
+def withdraw(qid: str, user, version: str, reason: str, *, dry_run: bool = False) -> dict:
+    """Mark one published version as not to be used. The card itself is not touched."""
+    qid = qid.upper()
+    with _lock:
+        head = store.head()
+        card, fdo, raw = _load(qid, head)
+        fdo = card_releases.withdraw(fdo, version, reason)
+        commit = head
+        if not dry_run:
+            commit = _commit(qid, card, fdo, Change("withdraw", note=f"{version}: {reason.strip()}"), user, raw)
+    return _answer(qid, card, fdo, "withdraw", commit, None, [], dry_run,
+                   "not started (dry run)" if dry_run else _start_sync())

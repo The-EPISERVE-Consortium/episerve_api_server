@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
 
+from app import card_releases
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
@@ -26,6 +27,7 @@ from app.config import settings
 from app.pathogen_cards import edit
 from app.scenario_cards import actions, store
 from app.schemas import (
+    CardWithdraw,
     PathogenCardReason, PathogenCardStored, ScenarioCard, ScenarioCardChange, ScenarioCardCreate,
     ScenarioCardDocument, ScenarioCardHistoryEntry,
 )
@@ -44,6 +46,11 @@ _VERSION = Query(None, pattern="^[0-9a-f]{64}$",
 
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+_RELEASE = Query(None, pattern=r"^([0-9]+\.[0-9]+|working)$",
+                 description="the published version to read, e.g. 1.1, or 'working' for the card as it is now "
+                             "(default: the latest published version; before the first one, the working state)")
 
 
 def _catalog() -> list[dict]:
@@ -66,19 +73,35 @@ def _require_open(qid: str, fdo: dict, user: User | None) -> None:
         raise HTTPException(status_code=403, detail="access to this scenario card is restricted")
 
 
-def _status(document: dict) -> str:
-    """The status in the document; anything but ``published`` counts as a draft."""
-    return "published" if _dict(document.get("card")).get("status") == "published" else "draft"
 
 
-def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
+def _commit_of(entry: dict, release: str) -> str:
+    """The commit that holds a published version, or the head for ``working``."""
+    try:
+        if release == "working":
+            return store.head()
+        found = next((r for r in entry.get("releases", []) if r["version"] == release), None)
+        if found is None:       # published a moment ago: the catalog follows the record with some delay
+            fdo_raw = store.read_raw(entry["qid"], store.head())[0]
+            found = next((r for r in card_releases.of(json.loads(fdo_raw or b"{}")) if r["version"] == release), None)
+    except Exception as e:
+        logger.warning("lakeFS error: %s", e)
+        raise HTTPException(status_code=502, detail="lakeFS error")
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"the card has no published version {release}")
+    return found["commit"]
+
+
+def _read(qid: str, version: str | None, release: str | None = None) -> tuple[dict, dict, str]:
     """The catalog entry of a scenario card, its document and the commit it was read at."""
     entry = next((c for c in _catalog() if c["qid"].upper() == qid.upper()), None)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"unknown scenario card '{qid}'")
     if entry["access"] == "restricted":
         raise HTTPException(status_code=403, detail="access to this scenario card is restricted")
-    version = version or entry["version"] or None
+    if version and release:
+        raise HTTPException(status_code=422, detail="give version (a commit) or release, not both")
+    version = _commit_of(entry, release) if release else version or entry["version"] or None
     try:
         content = doip_client.fetch_component(entry["qid"], CARD_FILE, version=version)
     except Exception as e:
@@ -92,6 +115,8 @@ def _read(qid: str, version: str | None) -> tuple[dict, dict, str]:
         document = None
     if not isinstance(document, dict):
         raise HTTPException(status_code=502, detail="the card is not a JSON object")
+    found = card_releases.of_content(entry.get("releases", []), version or "", content)
+    entry = {**entry, "status": card_releases.status_of(found), "card_version": found["version"] if found else ""}
     return entry, document, version or ""
 
 
@@ -165,18 +190,37 @@ def get_scenario_cards(status: Literal["published", "draft", "all"] = "published
 
 
 @router.get("/{qid}", response_model=ScenarioCardDocument)
-def get_scenario_card(qid: str, version: str | None = _VERSION):
+def get_scenario_card(qid: str, version: str | None = _VERSION, release: str | None = _RELEASE):
     """One scenario card with its document and the result of validating it, including the check against
     the pathogen card it pins. Drafts are served too; see ``status``."""
-    entry, document, version = _read(qid, version)
+    entry, document, version = _read(qid, version, release)
     issues = validate(document, spec="scenario-card").to_dict()["issues"]
     pinned, pathogen_card = _read_pinned(document)
-    issues = sorted(issues + pinned, key=lambda issue: issue["severity"] != "error")
-    return {**entry, "status": _status(document), "version": version, "card": document,
+    issues = sorted(issues + pinned + _withdrawn_pin(document), key=lambda issue: issue["severity"] != "error")
+    return {**entry, "version": version, "card": document,
             "valid": not any(i["severity"] == "error" for i in issues), "issues": issues,
             "pathogen_card_checked": pathogen_card is not None,
             "resolved": resolved_records(document, pathogen_card),
             "document": document_link(entry["qid"], document, version)}
+
+
+def _withdrawn_pin(document: dict) -> list[dict]:
+    """A warning if the version of the pathogen card a scenario pins was withdrawn after it was pinned."""
+    link = _dict(_dict(document.get("pathogen")).get("card"))
+    if not link.get("version"):
+        return []
+    try:
+        cards = ckan_client.list_pathogen_cards()
+    except Exception as e:  # the scenario is still readable without this
+        logger.warning("CKAN error: %s", e)
+        return []
+    for card in cards:
+        for release in card.get("releases", []) if card["qid"] == link.get("qid") else []:
+            if release["commit"] == link.get("commit") and release.get("withdrawn"):
+                return [{"severity": "warning", "path": "pathogen/card",
+                         "message": f"version {release['version']} of the pathogen card was withdrawn: "
+                                    f"{_dict(release['withdrawn']).get('reason', '')}"}]
+    return []
 
 
 def document_link(qid: str, document: dict, version: str) -> dict | None:
@@ -328,17 +372,20 @@ def replace_scenario_card(qid: str = _QID, card: dict = Body(..., description="t
 
 
 @router.post("/{qid}/publish", response_model=ScenarioCardChange)
-def publish_scenario_card(qid: str = _QID, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
-    """Release the scenario for use. The author decides; there is no review."""
-    return _run(lambda: actions.change(qid, user, lambda c, f: actions.publish(c), dry_run=dry_run))
+def publish_scenario_card(qid: str = _QID, bump: Literal["minor", "major"] = Query(
+        "minor", description="1.0 -> 1.1 (minor) or 2.0 (major); the first version is 1.0"),
+        dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
+    """Publish the scenario as it is now as its next version. The author decides; there is no review. If it pins a
+    pathogen card, the pin must name a published version of that card that is not withdrawn."""
+    return _run(lambda: actions.publish(qid, user, bump, dry_run=dry_run))
 
 
 @router.post("/{qid}/withdraw", response_model=ScenarioCardChange)
-def withdraw_scenario_card(request: PathogenCardReason, qid: str = _QID, dry_run: bool = _DRY_RUN,
+def withdraw_scenario_card(request: CardWithdraw, qid: str = _QID, dry_run: bool = _DRY_RUN,
                            user: User = Depends(_writer)):
-    """Set a published card back to draft; the reason goes into the history."""
-    return _run(lambda: actions.change(qid, user, lambda c, f: actions.withdraw(c, request.reason),
-                                       dry_run=dry_run))
+    """Withdraw one published version: it stays readable and is marked as not to be used, with the reason. This
+    cannot be undone. The card and its other versions are not touched."""
+    return _run(lambda: actions.withdraw(qid, user, request.version, request.reason, dry_run=dry_run))
 
 
 @router.get("/{qid}/history", response_model=list[ScenarioCardHistoryEntry])

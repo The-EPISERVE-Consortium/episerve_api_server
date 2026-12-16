@@ -19,16 +19,41 @@ The QID is derived from the card's name (`pathogen-card-<pathogen>`), which neve
 sync flow `sync-ckan-with-lakefs-pathogen-cards` copies the cards into CKAN (group
 `type-pathogen-card`); it runs every hour, and the API server starts it after each change.
 
+## Versions
+
+A card is edited in place and published in versions.
+
+- **Draft**: the card has never been published. It is visible, with `status=draft` or `all`.
+- **Publishing** freezes the card as it is as the next version: `1.0` first, then `1.1` (`?bump=minor`, the
+  default) or `2.0` (`?bump=major`). A published version never changes.
+- **Editing** a published card changes only the working state. The card file becomes `draft`, the published
+  versions stay, and the catalog says `unpublished_changes`. Title, description and licence are not part of a version.
+- **Withdrawing** marks one version as not to be used, with a reason (`{"version": "1.0", "reason": "..."}`). It stays
+  readable, so references to it keep working. A withdrawal cannot be undone, and a version number is never reused.
+
+The versions are recorded in the card's metadata record as `profile.episerveReleases`: per version `version`, the
+lakeFS `commit` that holds it, the `sha256` of the card file there, `published_at` and, if withdrawn, `withdrawn`
+(`at`, `reason`). Publishing makes two commits: the card marked `published` with its `card_version`, then this entry
+naming that commit. If the second one fails, publishing again completes it. The list is read from the record at the
+head. Both kinds of card use the same code, `app/card_releases.py`.
+
+To cite a version give the QID, the version and the commit, e.g. `Q8256210769484`, version `1.1`, commit `c3d4…`.
+
 ## Reading
 
 | Endpoint | What it returns |
 |---|---|
-| `GET /pathogen-cards?status=` | the cards in the catalog: `published` (default), `draft` or `all` |
-| `GET /pathogen-cards/{qid}?version=` | one card, read through DOIP, with its validation result and the parameter `categories` |
+| `GET /pathogen-cards?status=` | the cards in the catalog: `published` (at least one version that is not withdrawn; default), `draft` (none) or `all` |
+| `GET /pathogen-cards/{qid}?release=` or `?version=` | one card, read through DOIP, with its validation result, its `releases` and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/evidence` | its records in use, with filters `parameter`, `category`, `subtype` (`none` = records without a subtype), `age`, `sex`, `population`, `include_excluded` (also excluded and superseded records), `version`; and the parameter `categories` |
 | `GET /pathogen-cards/{qid}/model-parameters?version=` | which models the card can feed: each formalism, its inputs and, per subtype, which are ready (see below) |
 | `GET /pathogen-cards/{qid}/model-parameters/{formalism}?subtype=&version=` | the inputs of a formalism from the card, per subtype |
 | `GET /pathogen-cards/{qid}/document?version=` | the card and its FDO as stored in lakeFS, by default at the newest commit, which the catalog may not show yet; for editing. A restricted card (`accessRights = restricted`) answers `403` unless the user has the `pathogen-cards` right, at every version |
+
+The card, evidence and model-parameters endpoints read the latest published version that is not withdrawn, and
+before the first one the working state. `release=1.1` reads that version, `release=working` the card as it is now and
+`version=<commit>` an exact commit. `status` and `card_version` of the answer describe what was read: `published`,
+`withdrawn` or `draft`.
 
 These need no login (a restricted card is closed to anonymous readers). `age` selects records of an age group (`context.age_min`..`age_max`) that
 contains it. `age_max` is inclusive in whole years: the group 0–4 contains 4.5.
@@ -97,9 +122,9 @@ the head of `main`, then the same rules (`app/pathogen_cards/edit.py`):
 
 - new records get the next free `ev-NNNN` id; ids are never reused or renumbered;
 - a new record, and a record whose content changed, becomes `unchecked`;
-- a card with an unchecked record in use (neither excluded nor superseded) becomes `draft`;
-- `card_version` goes up: the minor number when records were added, the patch number otherwise;
-  a review alone leaves it;
+- a change of the card's content, including review marks, makes the card `draft`; `card_version` changes
+  only by publishing;
+- publishing is refused while a record in use (neither excluded nor superseded) is unchecked;
 - `kernel.modified` of the FDO is set to the time of the change.
 
 Then the card and its FDO are validated with `episerve_specs`. An invalid result is refused

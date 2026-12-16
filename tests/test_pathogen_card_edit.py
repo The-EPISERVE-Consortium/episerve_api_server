@@ -129,23 +129,12 @@ def test_review_marks_only_what_changes():
 
 def test_publish_is_refused_while_a_record_is_unchecked():
     card = published()
-    card["card"]["status"] = "draft"
+    card["records"][1].pop("excluded_reason", None)
     card["records"][1]["review"] = "unchecked"
-    with pytest.raises(edit.EditError, match="ev-0002"):
-        edit.publish(card)
+    with pytest.raises(edit.EditError, match="unchecked"):
+        edit.check_publishable(card)
     card["records"][1]["excluded_reason"] = "not usable"       # excluded records do not count
-    change = edit.publish(card)
-    assert change.status == "published"
-    assert edit.finish(card, fdo(), change, AT) == "draft -> published"
-    assert card["card"]["card_version"] == "1.2.4"
-
-
-def test_withdraw_needs_a_reason():
-    card = published()
-    with pytest.raises(edit.EditError):
-        edit.withdraw(card, "")
-    change = edit.withdraw(card, "error in ev-0002")
-    assert edit.finish(card, fdo(), change, AT) == "published -> draft" and change.note == "error in ev-0002"
+    edit.check_publishable(card)
 
 
 # --- header and subtypes ---
@@ -184,21 +173,19 @@ def test_subtypes():
 
 # --- bookkeeping ---
 
-def test_finish_sets_draft_bumps_and_stamps():
+def test_finish_sets_draft_keeps_the_version_and_stamps():
     card, meta = published(), fdo()
     change = edit.add_records(card, a_record())
     assert edit.finish(card, meta, change, AT) == "published -> draft"
-    assert card["card"] == {"card_version": "1.3.0", "status": "draft"}
+    assert card["card"] == {"card_version": "1.2.3", "status": "draft"}
     assert meta["kernel"]["modified"] == AT
 
 
-def test_finish_patch_bump_for_a_change_and_none_for_a_review():
+def test_finish_keeps_the_status_when_the_content_is_unchanged():
     card, meta = published(), fdo()
-    edit.finish(card, meta, edit.update_record(card, "ev-0001", {"notes": "x"}), AT)
-    assert card["card"]["card_version"] == "1.2.4"
-    edit.finish(card, meta, edit.review(card, ["ev-0001"]), AT)
-    assert card["card"]["card_version"] == "1.2.4"
-    assert card["card"]["status"] == "draft"          # stays draft until published again
+    change = edit.update_header(card, meta, {"display_name": "Another title"})
+    assert edit.finish(card, meta, change, AT, content_changed=False) is None
+    assert card["card"] == {"card_version": "1.2.3", "status": "published"}
 
 
 def test_finish_does_nothing_without_a_change():
@@ -260,7 +247,7 @@ def test_new_card_is_a_valid_draft_with_a_valid_fdo():
     qid, card, meta, change = edit.new_card("pathogen-card-examplevirus", "Pathogen card: Examplevirus",
                                             "About it.", "cc-by", content, AT)
     assert qid == pathogen_card_qid("pathogen-card-examplevirus")
-    assert card["card"] == {"card_version": "0.1.0", "status": "draft"}
+    assert card["card"] == {"status": "draft"}
     assert all(r["review"] == "unchecked" for r in card["records"])
     assert [r["id"] for r in card["records"]][:2] == ["ev-0001", "ev-0002"]
     assert meta["@id"] == meta["kernel"]["@id"] == meta["kernel"]["primaryIdentifier"] == meta["profile"]["@id"] == qid
@@ -335,4 +322,4 @@ def test_superseded_records_do_not_keep_a_card_from_being_published():
     card["card"]["status"] = "draft"
     card["records"][1].update(review="unchecked", superseded_by="ev-0001")
     assert edit.unchecked(card) == []
-    assert edit.publish(card).status == "published"
+    edit.check_publishable(card)

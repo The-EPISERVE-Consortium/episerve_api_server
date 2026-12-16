@@ -22,7 +22,9 @@ EXAMPLE = json.loads(resources.files("episerve_specs.specs.pathogen_card").joinp
 
 
 def package(qid=QID, status="published", **extra):
-    extras = {"qid": qid, "card_status": status, "card_version": "0.1.0", "species": "Examplevirus", "ncbi_taxon": "1",
+    extras = {"qid": qid, "card_status": status, "card_version": "1.0",
+              "card_releases": json.dumps([{"version": "1.0", "commit": COMMIT, "sha256": "d" * 64}]
+                                          if status == "published" else []), "species": "Examplevirus", "ncbi_taxon": "1",
               "subtypes": "a,b", "parameters": "generation_time,incubation_period", "record_count": "3",
               "pathogen_card_valid": "true", "access": "open", "modified": "2026-12-01T00:00:00Z", **extra}
     return {"name": qid.lower(), "title": "Pathogen card: Example", "notes": "About it.", "license_id": "cc-zero",
@@ -155,7 +157,7 @@ def ids(**params):
 
 def test_excluded_records_are_left_out_by_default(catalog, card):
     body = client.get(f"/pathogen-cards/{QID}/evidence").json()
-    assert body["qid"] == QID and body["status"] == "published" and body["card_version"] == "0.1.0"
+    assert body["qid"] == QID and body["status"] == "published" and body["card_version"] == "1.0"
     assert body["version"] == COMMIT
     assert body["records"] == card[0]["records"][:2]
     assert ids(include_excluded=True) == ["ev-0001", "ev-0002", "ev-0003"]
@@ -294,3 +296,41 @@ def test_unknown_subtype_is_422_and_names_the_known_ones(catalog, card):
     response = client.get(f"/pathogen-cards/{QID}/model-parameters/seir", params={"subtype": "delta"})
     assert response.status_code == 422
     assert response.json()["detail"] == "unknown subtype 'delta'; the card has: a, none"
+
+
+# ── published versions ────────────────────────────────────────────────────────
+
+def with_releases(catalog, releases):
+    extras = catalog[0][0]["extras"]
+    next(e for e in extras if e["key"] == "card_releases")["value"] = json.dumps(releases)
+
+
+def test_a_version_is_read_at_its_commit(catalog, card):
+    with_releases(catalog, [{"version": "1.0", "commit": "c" * 64, "sha256": "d" * 64},
+                            {"version": "1.1", "commit": COMMIT, "sha256": "e" * 64}])
+    body = client.get(f"/pathogen-cards/{QID}", params={"release": "1.0"}).json()
+    assert body["version"] == "c" * 64 and body["card_version"] == "1.0" and body["status"] == "published"
+    assert [r["version"] for r in body["releases"]] == ["1.0", "1.1"]
+
+
+def test_a_withdrawn_version_stays_readable_and_says_so(catalog, card):
+    with_releases(catalog, [{"version": "1.0", "commit": "c" * 64, "sha256": "d" * 64,
+                             "withdrawn": {"at": "x", "reason": "wrong table"}}])
+    body = client.get(f"/pathogen-cards/{QID}", params={"release": "1.0"}).json()
+    assert body["status"] == "withdrawn" and body["releases"][0]["withdrawn"]["reason"] == "wrong table"
+
+
+def test_the_working_state_is_read_at_the_head(catalog, card, monkeypatch):
+    monkeypatch.setattr(router.store, "head", lambda: "9" * 64)
+    body = client.get(f"/pathogen-cards/{QID}", params={"release": "working"}).json()
+    assert body["version"] == "9" * 64 and body["status"] == "draft" and body["card_version"] == ""
+
+
+def test_an_unknown_version_is_not_found(catalog, card, monkeypatch):
+    monkeypatch.setattr(router.store, "head", lambda: "9" * 64)
+    monkeypatch.setattr(router.store, "read_raw", lambda qid, commit: (b"{}", b"{}"))
+    assert client.get(f"/pathogen-cards/{QID}", params={"release": "7.7"}).status_code == 404
+
+
+def test_a_version_and_a_commit_together_are_refused(catalog, card):
+    assert client.get(f"/pathogen-cards/{QID}", params={"release": "1.0", "version": COMMIT}).status_code == 422

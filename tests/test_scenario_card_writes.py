@@ -120,14 +120,14 @@ def test_create_makes_a_draft_with_its_record(lake):
     card = copy.deepcopy(DELTA)
     card["card"] = {"card_version": "9.9.9", "status": "published"}     # set by the server
     answer = create(card)
-    assert answer["qid"] == QID and answer["status"] == "draft" and answer["card_version"] == "0.1.0"
+    assert answer["qid"] == QID and answer["status"] == "draft" and answer["card_version"] == ""
     assert answer["valid"] and answer["issues"] == [] and answer["sync"] == "started"
     fdo = lake.fdo()
     assert fdo["profile"]["name"] == "scenario-card-covid-delta-homogeneous-1m"
     assert fdo["profile"]["license"] == "cc-zero" and fdo["profile"]["additionalType"] == "scenario-card"
     assert fdo["provenance"]["prov:wasDerivedFrom"] == {"@id": PATHOGEN_QID, "schema:name": "pathogen-card.json",
                                                         "schema:version": PINNED}
-    assert lake.card()["card"] == {"card_version": "0.1.0", "status": "draft"}
+    assert lake.card()["card"] == {"status": "draft"}
     message, meta = lake.messages[lake.head]
     assert message == f"{QID}: create ({EDITOR.name})" and meta["operation"] == "create"
 
@@ -185,7 +185,7 @@ def test_export_edit_and_put(lake):
     response = client.put(f"/scenario-cards/{QID}/document?base={stored['version']}", json=card,
                           headers=bearer(EDITOR))
     assert response.status_code == 200, response.text
-    assert response.json()["card_version"] == "0.2.0" and lake.card()["population"]["count"] == 2000000
+    assert response.json()["card_version"] == "" and lake.card()["population"]["count"] == 2000000
     # the same base again: the card changed since then
     again = client.put(f"/scenario-cards/{QID}/document?base={stored['version']}", json=card, headers=bearer(EDITOR))
     assert again.status_code == 409
@@ -217,33 +217,23 @@ def test_update_the_catalog_entry(lake):
     create()
     response = client.patch(f"/scenario-cards/{QID}", json={"display_name": "New title", "license": "cc-by"},
                             headers=bearer(EDITOR))
-    assert response.status_code == 200 and response.json()["card_version"] == "0.1.1"
+    assert response.status_code == 200 and response.json()["card_version"] == ""
     assert lake.fdo()["profile"]["display_name"] == "New title"
     assert client.patch(f"/scenario-cards/{QID}", json={"name": "x"}, headers=bearer(EDITOR)).status_code == 422
 
 
 def test_publish_and_withdraw(lake):
-    create()
-    response = client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR))
+    create(BERLIN)
+    qid = lake.messages[lake.head][0].split(":")[0]
+    response = client.post(f"/scenario-cards/{qid}/publish", headers=bearer(EDITOR))
     assert response.status_code == 200 and response.json()["status_changed"] == "draft -> published"
-    assert response.json()["card_version"] == "0.1.0"
-    assert client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).status_code == 422
-    response = client.post(f"/scenario-cards/{QID}/withdraw", json={"reason": "wrong population"},
+    assert response.json()["card_version"] == "1.0"
+    again = client.post(f"/scenario-cards/{qid}/publish", headers=bearer(EDITOR))
+    assert again.status_code == 200 and again.json()["release"] == response.json()["release"]
+    response = client.post(f"/scenario-cards/{qid}/withdraw", json={"version": "1.0", "reason": "wrong population"},
                            headers=bearer(EDITOR))
-    assert response.json()["status"] == "draft"
-    assert lake.messages[lake.head][0] == f"{QID}: withdraw: wrong population ({EDITOR.name})"
-
-
-def test_publishing_with_a_draft_pathogen_card_is_a_warning(lake):
-    draft = json.loads(PATHOGEN_CARD)
-    draft["card"]["status"] = "draft"
-    content = json.dumps(draft).encode()
-    lake.pathogen[(PATHOGEN_QID, PINNED)] = content
-    card = copy.deepcopy(DELTA)
-    card["pathogen"]["card"]["sha256"] = hashlib.sha256(content).hexdigest()
-    create(card)
-    answer = client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).json()
-    assert answer["status"] == "published" and [i["severity"] for i in answer["issues"]] == ["warning"]
+    assert response.json()["releases"][0]["withdrawn"]["reason"] == "wrong population"
+    assert lake.messages[lake.head][0] == f"{qid}: withdraw: 1.0: wrong population ({EDITOR.name})"
 
 
 def test_a_card_changed_by_hand_meanwhile_is_a_conflict(lake, monkeypatch):
@@ -257,16 +247,17 @@ def test_a_card_changed_by_hand_meanwhile_is_a_conflict(lake, monkeypatch):
         return (fdo, card + b" ") if len(calls) > 1 else (fdo, card)
 
     monkeypatch.setattr(store, "read_raw", changing)
-    assert client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR)).status_code == 409
+    assert client.patch(f"/scenario-cards/{QID}", json={"display_name": "Other"},
+                        headers=bearer(EDITOR)).status_code == 409
 
 
 def test_unknown_card_and_history(lake):
     assert client.post("/scenario-cards/Q1/publish", headers=bearer(EDITOR)).status_code == 404
     assert client.get("/scenario-cards/Q1/document").status_code == 404
     create()
-    client.post(f"/scenario-cards/{QID}/publish", headers=bearer(EDITOR))
+    client.patch(f"/scenario-cards/{QID}", json={"display_name": "Other"}, headers=bearer(EDITOR))
     history = client.get(f"/scenario-cards/{QID}/history", headers=bearer(EDITOR)).json()
-    assert [h["operation"] for h in history] == ["publish", "create"]
+    assert [h["operation"] for h in history] == ["update", "create"]
     assert client.get(f"/scenario-cards/{QID}/history").status_code == 401
 
 
@@ -284,7 +275,7 @@ def test_a_pdf_is_stored_with_the_card_and_named_in_both_documents(lake):
     from episerve_specs import validate
     create()
     answer = put_pdf(title="Scenario report")
-    assert answer["valid"] and answer["card_version"] == "0.2.0"
+    assert answer["valid"] and answer["status"] == "draft"
     assert lake.pdf() == PDF
     assert lake.card()["scenario"]["document"] == {"component": "scenario-description.pdf", "title": "Scenario report"}
     component = next(c for c in lake.fdo()["kernel"]["fdo:hasComponent"] if c["componentId"] == "scenario-description.pdf")

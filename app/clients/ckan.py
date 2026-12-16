@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 from episerve_specs import MODEL_CARD_SECTIONS
+from app import card_releases
 from app.config import settings
 
 
@@ -126,6 +127,14 @@ def _model_card(extras: dict) -> dict:
     return card
 
 
+def _releases(value: str) -> list[dict]:
+    """The published versions of a card from the extra ``card_releases``."""
+    try:
+        return card_releases.clean(json.loads(value))
+    except ValueError:
+        return []
+
+
 def list_pathogen_cards() -> list[dict]:
     """Return the pathogen cards from CKAN (type-pathogen-card group), drafts included."""
     cards = []
@@ -140,6 +149,8 @@ def list_pathogen_cards() -> list[dict]:
             "description": pkg.get("notes", ""),
             "status": extras.get("card_status", ""),
             "card_version": extras.get("card_version", ""),
+            "releases": _releases(extras.get("card_releases", "")),
+            "unpublished_changes": extras.get("unpublished_changes") == "true",
             "species": extras.get("species", ""),
             "ncbi_taxon": extras.get("ncbi_taxon", ""),
             "subtypes": [s for s in extras.get("subtypes", "").split(",") if s],
@@ -202,6 +213,8 @@ def list_scenario_cards() -> list[dict]:
             "description": pkg.get("notes", ""),
             "status": extras.get("card_status", ""),
             "card_version": extras.get("card_version", ""),
+            "releases": _releases(extras.get("card_releases", "")),
+            "unpublished_changes": extras.get("unpublished_changes") == "true",
             "scenario_id": extras.get("scenario_id", ""),
             "start_date": extras.get("start_date", ""),
             "data_cutoff": extras.get("data_cutoff", ""),
