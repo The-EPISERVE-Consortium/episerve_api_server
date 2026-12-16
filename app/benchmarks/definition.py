@@ -115,12 +115,31 @@ def covariates_json(covariates: tuple[Covariate, ...]) -> str | None:
     ])
 
 
-def materialized_from_row(row: dict) -> dict | None:
-    """The manifest of the generated input and reference files of a finalized benchmark with covariates, or None."""
+def _materialized_column(row: dict) -> dict | None:
     stored = row.get("materialized")
     if isinstance(stored, str):
         stored = json.loads(stored) if stored else None
     return stored or None
+
+
+def materialized_from_row(row: dict) -> dict | None:
+    """The manifest of the generated input and reference files of a finalized benchmark, or None.
+
+    A draft keeps the QID of its object in the same column (``{"draft_qid": "Q…"}``, see
+    :func:`draft_qid_from_row`); that is no manifest, so it gives None as well.
+    """
+    stored = _materialized_column(row)
+    if isinstance(stored, dict) and "draft_qid" in stored:
+        return None
+    return stored
+
+
+def draft_qid_from_row(row: dict) -> str | None:
+    """The QID of a draft's object in lakeFS (the draft is published), or None (a private draft, or a final one)."""
+    stored = _materialized_column(row)
+    if isinstance(stored, dict) and isinstance(stored.get("draft_qid"), str):
+        return stored["draft_qid"]
+    return None
 
 
 def target_preview_from_row(row: dict) -> dict | None:

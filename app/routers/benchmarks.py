@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from app.auth import optional_user, require_right
 from app.users import User
-from app.benchmarks import actions as bactions, store as bstore
+from app.benchmarks import actions as bactions, objects as bobjects, store as bstore
 from app.benchmarks.definition import (
-    DefinitionError, covariates_from_row, filters_from_row, materialized_from_row, object_url,
+    DefinitionError, covariates_from_row, draft_qid_from_row, filters_from_row, materialized_from_row, object_url,
 )
 from app.leaderboard import actions as lactions
 from app.leaderboard.loaders import LoadError
@@ -27,7 +27,7 @@ def _http(exc: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, bactions.Forbidden):
         return HTTPException(status_code=403, detail=str(exc))
-    if isinstance(exc, (bactions.Conflict, lactions.Conflict)):
+    if isinstance(exc, (bactions.Conflict, lactions.Conflict, bobjects.Pending)):
         return HTTPException(status_code=409, detail=str(exc))
     if isinstance(exc, (LoadError, NotScorable, DefinitionError)):
         return HTTPException(status_code=422, detail=str(exc))
@@ -36,7 +36,7 @@ def _http(exc: Exception) -> HTTPException:
 
 
 def benchmark_ref(
-    benchmark_id: str = Path(description="The benchmark's id (`3`) or, once it is final, its QID (`Q1792274309877`)"),
+    benchmark_id: str = Path(description="The benchmark's id (`3`) or its QID (`Q1792274309877`); a private draft has no QID"),
 ) -> int:
     """The id of the benchmark named in the path, which may be its id or its QID."""
     try:
@@ -85,7 +85,8 @@ def _generated_files(row: dict) -> dict | None:
 
 def _benchmark_out(row: dict) -> BenchmarkOut:
     return BenchmarkOut(
-        id=row["id"], name=row["name"], state=bstore.state(row), description=row.get("description"),
+        id=row["id"], qid=draft_qid_from_row(row) or (materialized_from_row(row) or {}).get("qid"),
+        name=row["name"], state=bstore.state(row), description=row.get("description"),
         created_by=row.get("created_by_name"),
         dataset_qid=row["dataset_qid"], target_column=row["target_column"],
         date_column=row["date_column"], filter_column=(filters_from_row(row) or [(None, None)])[0][0],
@@ -265,9 +266,31 @@ def remove_entry(benchmark_id: BenchmarkId, entry_id: int):
     return Response(status_code=204)
 
 
+@router.post("/{benchmark_id}/publish", response_model=BenchmarkOut)
+def publish_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
+    """Publish a private draft (made before drafts were objects): it becomes an object with a QID in lakeFS and
+    appears in the catalog marked as a draft. Only its creator may; publishing is permanent."""
+    try:
+        bactions.publish_draft(benchmark_id, by=user)
+        return _benchmark_out(bactions.get(benchmark_id, include_draft=True))
+    except Exception as e:
+        raise _http(e)
+
+
+@router.delete("/{benchmark_id}", status_code=204)
+def delete_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
+    """Delete a draft (its creator or an admin): it leaves lakeFS and the catalog; its history stays retrievable.
+    A benchmark that was ever finalized is not deleted (409); retire it instead."""
+    try:
+        bactions.delete_draft(benchmark_id, by=user)
+    except Exception as e:
+        raise _http(e)
+    return Response(status_code=204)
+
+
 @router.post("/{benchmark_id}/retire", status_code=204)
 def retire_benchmark(benchmark_id: BenchmarkId, user: User = Depends(require_right("benchmarks"))):
-    """Hide a benchmark from the list (only its creator or an admin)."""
+    """Hide a benchmark from the list (only its creator or an admin); a published draft is deleted."""
     try:
         bactions.retire(benchmark_id, by=user)
     except Exception as e:

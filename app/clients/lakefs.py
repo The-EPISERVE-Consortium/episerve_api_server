@@ -173,7 +173,27 @@ def get_model_run(run_id: str) -> dict | None:
 _QID = re.compile(r"Q[0-9]+")
 _FILENAME = re.compile(r"[A-Za-z0-9_.\-]+")
 _COMMIT = re.compile(r"[0-9a-f]{40,64}")
-_BENCHMARK_PATH = re.compile(r"\d\d/\d\d/\d\d/Q\d+(/components)?/[A-Za-z0-9_.\-]+")
+_BENCHMARK_PATH = re.compile(
+    r"(\d\d)/(\d\d)/(\d\d)/(Q\d+)/(?:(Q\d+)\.fdo\.json|leaderboard\.json|components/[A-Za-z0-9_.\-]+)")
+
+
+def benchmark_path_ok(path: str, qid: str | None = None) -> bool:
+    """Whether ``path`` is a file of a benchmark object: its FDO, a component or its ``leaderboard.json``.
+
+    The shard must be the QID's own and the FDO must carry the QID of its folder; with ``qid`` the path must
+    belong to that object.
+    """
+    match = _BENCHMARK_PATH.fullmatch(path or "")
+    if not match or ".." in path.split("/"):
+        return False
+    folder_qid, fdo_qid = match.group(4), match.group(5)
+    if path.rsplit("/", 1)[-1] in (".", ".."):
+        return False
+    if _shard_qid(folder_qid) != "/".join(match.group(i) for i in (1, 2, 3, 4)):
+        return False
+    if fdo_qid is not None and fdo_qid != folder_qid:
+        return False
+    return qid is None or folder_qid == qid.upper()
 
 
 def processed_head_commit() -> str:
@@ -223,7 +243,7 @@ def write_benchmark_objects(files: dict[str, bytes], message: str) -> tuple[str,
     Raises:
         ValueError: If a path is unsafe.
     """
-    if any(not _BENCHMARK_PATH.fullmatch(path) or ".." in path for path in files):
+    if any(not benchmark_path_ok(path) for path in files):
         raise ValueError("Invalid file path.")
     repo = lakefs.Repository(settings.lakefs_benchmarks_repo, client=_client())
     branch = repo.branch(settings.lakefs_branch)

@@ -78,12 +78,15 @@ def test_leaderboard_returns_ranked_entries_with_pins(monkeypatch):
     ("post", "/benchmarks/3/check", {}),
     ("post", "/benchmarks/3/finalize", {}),
     ("post", "/benchmarks/3/copy", {}),
+    ("post", "/benchmarks/3/publish", {}),
+    ("delete", "/benchmarks/3", {}),
 ])
 def test_writes_require_the_bearer_token(monkeypatch, method, path, kwargs):
     def must_not_run(*args, **kw):
         raise AssertionError("no work before authentication")
 
-    for name in ("create_draft", "update_draft", "check", "finalize", "copy_as_draft", "retire"):
+    for name in ("create_draft", "update_draft", "check", "finalize", "copy_as_draft", "retire", "publish_draft",
+                 "delete_draft"):
         monkeypatch.setattr(router.bactions, name, must_not_run)
     for name in ("add_run", "remove_entry"):
         monkeypatch.setattr(router.lactions, name, must_not_run)
@@ -331,6 +334,8 @@ def test_a_benchmark_is_found_by_its_number_and_by_its_qid(monkeypatch, qid_of_b
     ("post", "/finalize", ("bactions", "finalize"), {}),
     ("post", "/copy", ("bactions", "copy_as_draft"), {}),
     ("post", "/retire", ("bactions", "retire"), {}),
+    ("post", "/publish", ("bactions", "publish_draft"), {}),
+    ("delete", "", ("bactions", "delete_draft"), {}),
     ("post", "/entries", ("lactions", "add_run"), {"json": {"run_qid": "Q10"}}),
     ("delete", "/entries/9", ("lactions", "remove_entry"), {}),
 ])
@@ -351,3 +356,69 @@ def test_an_unknown_qid_is_404_and_anything_else_is_422(qid_of_benchmark_3):
     resp = client.get("/benchmarks/Q999/run-spec")
     assert resp.status_code == 404 and "Q999" in resp.json()["detail"]
     assert client.get("/benchmarks/flu/run-spec").status_code == 422
+
+
+# --- drafts as objects ---
+
+DRAFT_QID = "Q1792200000555"
+PUBLISHED = {**DRAFT, "materialized": '{"draft_qid": "%s"}' % DRAFT_QID}
+
+
+def test_publish_and_delete_a_draft(monkeypatch):
+    calls = []
+    monkeypatch.setattr(router.bactions, "publish_draft", lambda bid, by: calls.append(("publish", bid, by.id)) or DRAFT_QID)
+    monkeypatch.setattr(router.bactions, "delete_draft", lambda bid, by: calls.append(("delete", bid, by.id)))
+    monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: PUBLISHED)
+    published = client.post("/benchmarks/4/publish", headers=AUTH)
+    assert published.status_code == 200 and published.json()["qid"] == DRAFT_QID
+    deleted = client.delete("/benchmarks/4", headers=AUTH)
+    assert deleted.status_code == 204 and deleted.content == b""
+    assert calls == [("publish", 4, ADMIN.id), ("delete", 4, ADMIN.id)]
+
+
+@pytest.mark.parametrize("error,status", [
+    (actions.NotFound("x"), 404), (router.bactions.Forbidden("x"), 403), (actions.Conflict("x"), 409),
+])
+def test_publish_and_delete_errors(monkeypatch, error, status):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(router.bactions, "publish_draft", fail)
+    monkeypatch.setattr(router.bactions, "delete_draft", fail)
+    assert client.post("/benchmarks/4/publish", headers=AUTH).status_code == status
+    assert client.delete("/benchmarks/4", headers=AUTH).status_code == status
+
+
+def test_a_dirty_lakefs_branch_is_409(monkeypatch):
+    from app.benchmarks import objects
+
+    def fail(*args, **kwargs):
+        raise objects.Pending("uncommitted changes")
+
+    monkeypatch.setattr(router.bactions, "publish_draft", fail)
+    resp = client.post("/benchmarks/4/publish", headers=AUTH)
+    assert resp.status_code == 409 and "uncommitted" in resp.json()["detail"]
+
+
+def test_benchmark_out_names_the_qid(monkeypatch):
+    final = {**FINAL, "materialized": '{"version": 3, "qid": "%s", "commit": "%s"}' % (BM_QID, COMMIT)}
+    rows = {3: final, 4: PUBLISHED, 5: {**DRAFT, "id": 5, "materialized": None}}
+    monkeypatch.setattr(router.bactions, "get", lambda bid, include_draft=False: rows[bid])
+    assert client.get("/benchmarks/3").json()["qid"] == BM_QID
+    body = client.get("/benchmarks/4", headers=AUTH).json()
+    assert body["qid"] == DRAFT_QID and body["generated_files"] is None
+    assert client.get("/benchmarks/5", headers=AUTH).json()["qid"] is None
+
+
+def test_list_final_and_run_spec_unaffected_by_draft(monkeypatch):
+    """A published draft is not listed and its QID has no run spec, through the real actions."""
+    monkeypatch.setattr(router.bstore, "list_final", lambda: [FINAL])
+    monkeypatch.setattr(router.bstore, "list_materialized", lambda: [{"id": 4, "materialized": PUBLISHED["materialized"]}])
+    monkeypatch.setattr(router.bstore, "get", lambda bid: PUBLISHED if bid == 4 else None)
+    listed = client.get("/benchmarks").json()
+    assert [b["id"] for b in listed] == [3]
+    resp = client.get(f"/benchmarks/{DRAFT_QID}/run-spec")
+    assert resp.status_code == 404
+    assert client.get(f"/benchmarks/{DRAFT_QID}/leaderboard").status_code == 404
+    assert client.get(f"/benchmarks/{DRAFT_QID}").status_code == 404                    # anonymous
+    assert client.get(f"/benchmarks/{DRAFT_QID}", headers=AUTH).json()["qid"] == DRAFT_QID

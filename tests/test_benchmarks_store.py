@@ -161,3 +161,28 @@ def test_covariates_and_the_manifest_are_stored_as_json_and_read_back():
     assert target_preview_from_row({"target_preview": conn.executed[1][1][-3]}) == preview
     assert materialized_from_row({"materialized": json.dumps(manifest)}) == manifest and materialized_from_row({}) is None
 
+
+
+def test_create_draft_stores_the_qid_of_its_object(monkeypatch):
+    import json
+    conn = _use(monkeypatch, ([], 1, 7))
+    assert store.create_draft("Flu", None, BENCH, created_by=18, qid="Q1792200000555") == 7
+    sql, params = conn.executed[0]
+    assert "materialized" in sql and params[-1] == 18
+    assert json.loads(params[-2]) == {"draft_qid": "Q1792200000555"}
+    conn = _use(monkeypatch, ([], 1, 8))
+    store.create_draft("Flu", None, BENCH, created_by=18)
+    assert conn.executed[0][1][-2] is None                          # a private draft (no object)
+
+
+def test_set_draft_qid_only_on_a_private_draft(monkeypatch):
+    import json
+    conn = _use(monkeypatch, ([], 1, None))
+    assert store.set_draft_qid(3, "Q1792200000555") is True
+    sql, params = conn.executed[0]
+    assert "SET materialized = %s" in sql and "materialized IS NULL" in sql
+    assert "finalized_at IS NULL" in sql and "retired_at IS NULL" in sql
+    assert json.loads(params[0]) == {"draft_qid": "Q1792200000555"} and params[1] == 3
+    assert conn.commits == 1 and conn.closed
+    _use(monkeypatch, ([], 0, None))
+    assert store.set_draft_qid(3, "Q1792200000555") is False

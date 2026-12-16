@@ -73,6 +73,30 @@ def build(row: dict, manifest: dict) -> bytes:
     return _serialize(document)
 
 
+def build_draft(row: dict) -> bytes:
+    """Serialize the definition of a draft (``"state": "draft"``): the task as it is designed so far.
+
+    Args:
+        row: Draft fields (name, description, the definition, ``created_at``); nothing pinned or derived is written.
+
+    Returns:
+        UTF-8 JSON component that meets the draft form of the ``benchmark-definition`` spec.
+    """
+    definition = asdict(store.benchmark_from_row(row))
+    keys = ("dataset_qid", "target_column", "date_column", "filters", "covariates", "history_start", "history_end",
+            "test_start", "test_end", "input_filename")
+    document = {
+        "conformsTo": CONFORMS_TO,
+        "kind": KIND,
+        "schema_version": SCHEMA_VERSION,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "state": "draft",
+        "benchmark": {**{key: definition[key] for key in keys}, "name": row["name"],
+                      "description": row.get("description"), "created_at": str(row["created_at"])},
+    }
+    return _serialize(document)
+
+
 def _serialize(document: dict) -> bytes:
     """The bytes of a definition: sorted keys, indented, UTF-8."""
     return json.dumps(document, default=_json_date, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")

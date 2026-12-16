@@ -29,6 +29,7 @@ secrets from the cluster.
 | `PREFECT_ORCHESTRATOR_DEPLOYMENT` | `blackboard-orchestrator/blackboard-orchestrator` | the "Run Orchestrator" button |
 | `PREFECT_PATHOGEN_CARD_SYNC_DEPLOYMENT` | `sync-ckan-with-lakefs-pathogencards/sync-ckan-with-lakefs-pathogen-cards` | started after a card changed; empty: not started |
 | `PREFECT_SCENARIO_CARD_SYNC_DEPLOYMENT` | `sync-ckan-with-lakefs-scenariocards/sync-ckan-with-lakefs-scenario-cards` | started after a scenario card changed; empty: not started |
+| `PREFECT_BENCHMARK_SYNC_DEPLOYMENT` | `sync-ckan-with-lakefs-benchmarks/sync-ckan-with-lakefs-benchmarks` | started after a benchmark object changed in lakeFS (draft created, edited, published, deleted); empty: not started |
 | `PREFECT_UI_URL` | `https://prefect.episerve.zib.de/v2` | links to flow runs |
 | `MARIADB_HOST` | — | |
 | `BLACKBOARD_DB`, `BLACKBOARD_USER`, `BLACKBOARD_PASSWORD` | `agent_blackboard`, —, — | password: secret `blackboard-credentials` |

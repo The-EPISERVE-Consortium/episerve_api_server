@@ -43,6 +43,11 @@ class Settings:
         "PREFECT_SCENARIO_CARD_SYNC_DEPLOYMENT",
         "sync-ckan-with-lakefs-scenariocards/sync-ckan-with-lakefs-scenario-cards",
     )
+    # started after a benchmark object changed in lakeFS (a draft created, edited, published or deleted); empty: not started
+    prefect_benchmark_sync_deployment: str = os.environ.get(
+        "PREFECT_BENCHMARK_SYNC_DEPLOYMENT",
+        "sync-ckan-with-lakefs-benchmarks/sync-ckan-with-lakefs-benchmarks",
+    )
     # started after a publication changed; empty: not started
     prefect_publication_sync_deployment: str = os.environ.get(
         "PREFECT_PUBLICATION_SYNC_DEPLOYMENT",

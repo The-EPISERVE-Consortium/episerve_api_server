@@ -495,6 +495,7 @@ class CovariateIn(BaseModel):
 class BenchmarkOut(BaseModel):
     created_by: str | None = None  # the display name of the user who created it, if known
     id: int
+    qid: str | None = None  # the QID of its object in lakeFS (a draft's from creation on); null: a private draft
     name: str
     state: str
     description: str | None = None

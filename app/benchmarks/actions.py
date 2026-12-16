@@ -14,14 +14,15 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
-from app.benchmarks import descriptor, fdo, materialize, preview, recipe, store
+from app.benchmarks import descriptor, fdo, materialize, objects, preview, recipe, store
 from app.benchmarks.definition import (
-    Benchmark, DefinitionError, derive_horizon, input_uri, materialized_from_row,
-    normalize_covariates, normalize_filters, target_preview_from_row, validate,
+    Benchmark, DefinitionError, covariates_json, derive_horizon, draft_qid_from_row, input_uri,
+    materialized_from_row, normalize_covariates, normalize_filters, target_preview_from_row, validate,
 )
 from app.benchmarks.errors import Conflict, Forbidden, NotDraft, NotFound  # noqa: F401  (re-exported)
 from app.clients import ckan as ckan_client
 from app.clients import lakefs as lakefs_client
+from app.clients import prefect as prefect_client
 from lakefs.exceptions import NotFoundException
 
 from app.config import settings
@@ -95,10 +96,14 @@ def create_draft(
     created_by: int | None = None,
     covariates=(),
 ) -> int:
-    """Validate a definition and store it as a draft made by the user with id ``created_by``.
+    """Validate a definition and create it as a draft made by the user with id ``created_by``.
+
+    The draft is an object in lakeFS from the start (with a new QID; see :mod:`app.benchmarks.objects`) and a
+    database row naming it. The object is committed first; when the row cannot be written the object is
+    deleted again.
 
     Raises:
-        DefinitionError: Invalid definition.
+        DefinitionError: Invalid definition, or no creator.
         NotFound: Unknown dataset.
     """
     benchmark = Benchmark(
@@ -111,7 +116,67 @@ def create_draft(
     _dataset(dataset_qid)
     for covariate in benchmark.covariates:
         _dataset(covariate.dataset_qid)
-    return store.create_draft(name.strip(), description, benchmark, created_by)
+    return _create_object(name.strip(), description, benchmark, created_by)
+
+
+def _start_sync() -> None:
+    """Start the benchmarks sync so the catalog follows a commit; a failure only delays it to the next run."""
+    if not settings.prefect_api_url or not settings.prefect_benchmark_sync_deployment:
+        return
+    try:
+        prefect_client.trigger_benchmark_sync()
+    except Exception as e:      # noqa: BLE001 -- the commit stands; the scheduled sync picks it up
+        log.warning("Could not start the benchmark sync (the next scheduled run picks the change up): %s", e)
+
+
+def _commit_metadata(user_id: int | None, operation: str) -> dict[str, str]:
+    """Commit metadata naming who made the change by pseudonym only (lakeFS history is public in part)."""
+    meta = {"operation": operation}
+    if user_id is not None:
+        meta.update(episerve_user=objects.pseudonym(user_id), episerve_user_id=str(user_id))
+    return meta
+
+
+def _draft_view(row: dict, name: str, description: str | None, benchmark: Benchmark) -> dict:
+    """``row`` with the given name, description and definition, as the draft files are built from it."""
+    return {**row, "name": name, "description": description, "dataset_qid": benchmark.dataset_qid,
+            "target_column": benchmark.target_column, "date_column": benchmark.date_column,
+            "filters": [list(pair) for pair in benchmark.filters], "covariates": covariates_json(benchmark.covariates),
+            "test_start": benchmark.test_start, "test_end": benchmark.test_end,
+            "history_start": benchmark.history_start, "history_end": benchmark.history_end,
+            "input_filename": benchmark.input_filename}
+
+
+def _now_text() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _undo(qid: str, files: dict[str, bytes], what: str, user_id: int | None) -> None:
+    """Remove an object committed for a database write that failed; a failure here is logged (the first error
+    is the one the caller sees)."""
+    try:
+        objects.commit(qid, {}, f"{qid}: remove draft ({what} failed in the database)", delete=list(files),
+                       metadata=_commit_metadata(user_id, "undo"))
+    except Exception:      # noqa: BLE001
+        log.exception("Could not remove the draft object %s after the database write failed", qid)
+
+
+def _create_object(name: str, description: str | None, benchmark: Benchmark, created_by: int | None) -> int:
+    """Commit a new draft object (new QID), then insert its row; the object is removed when the insert fails."""
+    if created_by is None:
+        raise DefinitionError("A draft needs its creator.")
+    with objects.lock:
+        qid = _free_qid()
+        view = _draft_view({"created_by": created_by, "created_at": _now_text()}, name, description, benchmark)
+        files = objects.draft_files(qid, view)
+        objects.commit(qid, files, f"{qid}: create draft", metadata=_commit_metadata(created_by, "create"))
+        try:
+            benchmark_id = store.create_draft(name, description, benchmark, created_by, qid=qid)
+        except Exception:
+            _undo(qid, files, "create", created_by)
+            raise
+    _start_sync()
+    return benchmark_id
 
 
 def may_change(row: dict, user: User) -> bool:
@@ -139,6 +204,11 @@ def update_draft(benchmark_id: int, *, by: User, **fields) -> None:
     unknown = set(fields) - _EDITABLE
     if unknown:
         raise DefinitionError(f"Unknown field(s): {', '.join(sorted(unknown))}.")
+    with objects.lock:
+        _update_draft(benchmark_id, by, fields)
+
+
+def _update_draft(benchmark_id: int, by: User, fields: dict) -> None:
     row = _draft_row(benchmark_id)
     _require_owner(row, by)
     current = store.benchmark_from_row(row)
@@ -158,8 +228,35 @@ def update_draft(benchmark_id: int, *, by: User, **fields) -> None:
         _dataset(merged.dataset_qid)
     for covariate in merged.covariates:
         _dataset(covariate.dataset_qid)
-    if not store.update_draft(benchmark_id, name.strip(), description, merged):
+    qid = draft_qid_from_row(row)
+    if qid is None:             # a private draft (made before drafts were objects) stays private
+        if not store.update_draft(benchmark_id, name.strip(), description, merged):
+            raise NotFound(f"Benchmark {benchmark_id} not found")
+        return
+    meta = _commit_metadata(by.id, "edit")
+    objects.commit(qid, objects.draft_files(qid, _draft_view(row, name.strip(), description, merged)),
+                   f"{qid}: edit draft", metadata=meta)
+    try:
+        updated = store.update_draft(benchmark_id, name.strip(), description, merged)
+    except NotDraft:
+        raise                   # final or retired meanwhile: its object is no draft to restore
+    except Exception:
+        _restore(qid, row, by)
+        raise
+    if not updated:
+        _restore(qid, row, by)
         raise NotFound(f"Benchmark {benchmark_id} not found")
+    _start_sync()
+
+
+def _restore(qid: str, row: dict, by: User) -> None:
+    """Commit the draft as its row still has it, after the row could not take an edit already in lakeFS; a
+    failure here is logged (the next edit writes the object again)."""
+    try:
+        objects.commit(qid, objects.draft_files(qid, row), f"{qid}: restore draft (the edit failed in the database)",
+                       metadata=_commit_metadata(by.id, "undo"))
+    except Exception:      # noqa: BLE001
+        log.exception("Could not restore the draft object %s after the database write failed", qid)
 
 
 def _evaluate(benchmark: Benchmark, dataset: dict, commit: str, component_name: str | None = None) -> CheckReport:
@@ -491,20 +588,90 @@ def set_description(benchmark_id: int, description: str | None) -> None:
 def retire(benchmark_id: int, *, by: User) -> None:
     """Hide a benchmark from the lists; only its creator (``by``) or an admin may do this.
 
+    A published draft (one with an object in lakeFS) is deleted (:func:`delete_draft`), so it leaves the catalog.
+
     Raises:
         Forbidden: ``by`` is neither the creator nor an admin.
         NotFound: Unknown or already retired.
     """
-    _require_owner(_row(benchmark_id), by)
+    row = _row(benchmark_id)
+    _require_owner(row, by)
+    if store.state(row) == "draft" and draft_qid_from_row(row):
+        delete_draft(benchmark_id, by=by)
+        return
     if not store.retire(benchmark_id):
         raise NotFound(f"Benchmark {benchmark_id} is already retired")
+
+
+def publish_draft(benchmark_id: int, *, by: User) -> str:
+    """Make a private draft (one made before drafts were objects) an object in lakeFS, which the catalog then
+    shows; only its creator may do this (an admin, for a draft without a recorded creator). Publishing is
+    permanent: the object's history stays retrievable after the draft is deleted.
+
+    Returns:
+        The QID of the new object.
+
+    Raises:
+        Forbidden: ``by`` may not publish this draft.
+        NotFound: Unknown benchmark.
+        Conflict: Already published, final or retired.
+    """
+    with objects.lock:
+        row = _row(benchmark_id)
+        if store.state(row) != "draft":
+            raise NotDraft(f"Benchmark {benchmark_id} is final or retired; only a draft is published.")
+        if draft_qid_from_row(row):
+            raise Conflict(f"Benchmark {benchmark_id} is published already as {draft_qid_from_row(row)}.")
+        if not may_finalize(row, by):
+            raise Forbidden("Only the creator of this draft can publish it." if row.get("created_by") is not None
+                            else "This draft has no recorded creator; only an admin can publish it.")
+        owner = row.get("created_by") if row.get("created_by") is not None else by.id
+        qid = _free_qid()
+        files = objects.draft_files(qid, {**row, "created_by": owner})
+        objects.commit(qid, files, f"{qid}: publish draft", metadata=_commit_metadata(by.id, "publish"))
+        try:
+            recorded = store.set_draft_qid(benchmark_id, qid)
+        except Exception:
+            _undo(qid, files, "publish", by.id)
+            raise
+        if not recorded:
+            _undo(qid, files, "publish", by.id)
+            raise Conflict(f"Benchmark {benchmark_id} changed meanwhile; try again.")
+    _start_sync()
+    return qid
+
+
+def delete_draft(benchmark_id: int, *, by: User) -> None:
+    """Delete a draft: its object leaves the head of the lakeFS branch (its history stays retrievable), then the
+    row is retired. Only the creator or an admin may do this; a benchmark that was ever finalized is never deleted.
+
+    Raises:
+        Forbidden: ``by`` is neither the creator nor an admin.
+        NotFound: Unknown, or a draft that is retired already.
+        Conflict: The benchmark was finalized.
+    """
+    with objects.lock:
+        row = _row(benchmark_id)
+        if row.get("finalized_at"):
+            raise Conflict(f"Benchmark {benchmark_id} was finalized; a final benchmark is retired, not deleted.")
+        _require_owner(row, by)
+        if row.get("retired_at"):
+            raise NotFound(f"Benchmark {benchmark_id} is already deleted")
+        qid = draft_qid_from_row(row)
+        if qid:     # lakeFS first: a failed retire leaves a draft without files, which a retry deletes
+            objects.commit(qid, {}, f"{qid}: delete draft", delete=list(objects.paths(qid)),
+                           metadata=_commit_metadata(by.id, "delete"))
+        if not store.retire(benchmark_id):
+            raise NotFound(f"Benchmark {benchmark_id} is already deleted")
+    if qid:
+        _start_sync()
 
 
 def resolve_id(ref: str) -> int:
     """The id of the benchmark a caller named by its number or by its QID.
 
     Args:
-        ref: The id (``3``) or the QID of the benchmark's generated files (``Q1792274309877``). A draft has no QID.
+        ref: The id (``3``) or the QID of the benchmark's object (``Q1792274309877``); a private draft has no QID.
 
     Raises:
         NotFound: No benchmark has this QID.
@@ -516,9 +683,9 @@ def resolve_id(ref: str) -> int:
         raise DefinitionError(f"{ref!r} is neither a benchmark id (like 3) nor a QID (like Q1792274309877).")
     qid = ref.upper()
     for row in store.list_materialized():
-        if (materialized_from_row(row) or {}).get("qid") == qid:
+        if (materialized_from_row(row) or {}).get("qid") == qid or draft_qid_from_row(row) == qid:
             return row["id"]
-    raise NotFound(f"No benchmark has the QID {qid}. A draft gets its QID when it is finalized.")
+    raise NotFound(f"No benchmark has the QID {qid}.")
 
 
 def get(benchmark_id: int, *, include_draft: bool = False) -> dict:
@@ -573,13 +740,15 @@ def run_spec(benchmark_id: int) -> dict:
 
 
 def copy_as_draft(benchmark_id: int, created_by: int | None = None) -> int:
-    """New draft with the same definition (the way to change a final benchmark); the copy is made by ``created_by``.
+    """New draft with the same definition (the way to change a final benchmark); the copy is made by ``created_by``
+    and is a new object with its own QID.
 
     Raises:
         NotFound: Unknown benchmark.
+        DefinitionError: No ``created_by``.
     """
     row = _row(benchmark_id)
     benchmark = replace(store.benchmark_from_row(row), prediction_length=None, data_commit=None)
     suffix = " (copy)"
     name = row["name"][: 200 - len(suffix)] + suffix
-    return store.create_draft(name, row.get("description"), benchmark, created_by)
+    return _create_object(name, row.get("description"), benchmark, created_by)

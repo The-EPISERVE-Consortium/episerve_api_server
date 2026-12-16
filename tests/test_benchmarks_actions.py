@@ -76,10 +76,44 @@ def world(monkeypatch):
 
     monkeypatch.setattr(actions.lakefs_client, "write_benchmark_objects", write)
     monkeypatch.setattr(actions.store, "get", lambda bid: dict(state["row"]) if bid == 3 else None)
-    monkeypatch.setattr(actions.store, "create_draft",
-                        lambda name, desc, b, created_by=None: log["created"].append((name, desc, b, created_by)) or 8)
+    log["qids"], log["commits"], log["syncs"], log["draft_qids"] = [], [], [], []
+
+    def create(name, desc, b, created_by=None, qid=None):
+        if state.get("insert_fails"):
+            raise RuntimeError("database down")
+        log["created"].append((name, desc, b, created_by))
+        log["qids"].append(qid)
+        return 8
+
+    monkeypatch.setattr(actions.store, "create_draft", create)
+    minted = iter(f"Q1792300000{n:03d}" for n in range(1, 100))
+    monkeypatch.setattr(actions.fdo, "mint_qid", lambda: next(minted))
+    monkeypatch.setattr(actions.lakefs_client, "benchmark_qid_taken", lambda qid: False)
+
+    def commit(qid, files, message, *, delete=(), metadata=None):
+        if state.get("commit_fails"):
+            raise RuntimeError("lakeFS down")
+        log["commits"].append({"qid": qid, "files": dict(files), "message": message, "delete": list(delete),
+                               "metadata": dict(metadata or {})})
+        return f"{len(log['commits']):02d}" * 32
+
+    monkeypatch.setattr(actions.objects, "commit", commit)
+    monkeypatch.setattr(actions.prefect_client, "trigger_benchmark_sync", lambda: log["syncs"].append(1) or {})
+    monkeypatch.setattr(actions.settings, "prefect_api_url", "http://prefect.test/api")
+
+    def set_draft_qid(bid, qid):
+        if state.get("set_qid_fails"):
+            raise RuntimeError("database down")
+        log["draft_qids"].append((bid, qid))
+        return True
+
+    monkeypatch.setattr(actions.store, "set_draft_qid", set_draft_qid)
+    monkeypatch.setattr(actions.store, "list_materialized",
+                        lambda: [{"id": 3, "materialized": state["row"].get("materialized")}])
 
     def update(bid, name, desc, b):
+        if state.get("update_fails"):
+            raise RuntimeError("database down")
         log["updated"].append((bid, name, desc, b))
         return True
 
@@ -559,3 +593,224 @@ def test_descriptor_reconstructs_a_final_benchmark_without_database_or_catalog(w
         target[key] = value
         with pytest.raises(DefinitionError):
             actions.descriptor.rebuild_row(json.dumps(damaged).encode(), object_commit=manifest['commit'])
+
+
+# --- drafts as objects in lakeFS ---
+
+from app.benchmarks import descriptor  # noqa: E402
+from app.benchmarks.fdo import component_path, fdo_path  # noqa: E402
+
+DEFINITION = "benchmark-definition.json"
+OWNER = make_user(16, ("benchmarks",), email="owner.person@example.org")
+
+
+def _published(**kw):
+    return _row(created_by=16, materialized=json.dumps({"draft_qid": "Q1792200000555"}), **kw)
+
+
+def test_create_commits_fdo_and_definition_with_one_qid(world):
+    assert _create(created_by=CREATOR.id) == 8
+    (commit,) = world["log"]["commits"]
+    qid = commit["qid"]
+    assert world["log"]["qids"] == [qid]                               # the row names the committed object
+    assert set(commit["files"]) == {fdo_path(qid), component_path(qid, DEFINITION)} and commit["delete"] == []
+    record = json.loads(commit["files"][fdo_path(qid)])
+    assert record["@id"] == qid and record["kernel"]["immutable"] is False
+    assert record["profile"]["episerveBenchmark"]["name"] == "Flu 2026"
+    definition = json.loads(commit["files"][component_path(qid, DEFINITION)])
+    assert descriptor.spec_errors(definition) == [] and definition["state"] == "draft"
+    assert world["log"]["syncs"] == [1]
+
+
+def test_owner_is_pseudonym(world):
+    _create(created_by=OWNER.id)
+    commit = world["log"]["commits"][0]
+    record = json.loads(commit["files"][fdo_path(commit["qid"])])
+    assert record["profile"]["episerveBenchmark"]["owner"] == "episerve_user_16"
+    committed = b"".join(commit["files"].values()) + commit["message"].encode() + \
+        json.dumps(commit["metadata"]).encode()
+    for secret in (OWNER.name, OWNER.email, "owner.person"):
+        assert secret.encode() not in committed
+    assert commit["metadata"].get("episerve_user") == "episerve_user_16"
+
+
+def test_create_without_a_creator_is_refused(world):
+    with pytest.raises(DefinitionError, match="creator"):
+        _create()
+    assert world["log"]["commits"] == [] and world["log"]["created"] == []
+
+
+def test_create_lakefs_failure_leaves_no_row(world):
+    world["state"]["commit_fails"] = True
+    with pytest.raises(RuntimeError, match="lakeFS"):
+        _create(created_by=CREATOR.id)
+    assert world["log"]["created"] == [] and world["log"]["syncs"] == []
+
+
+def test_create_row_failure_removes_object(world):
+    world["state"]["insert_fails"] = True
+    with pytest.raises(RuntimeError, match="database"):
+        _create(created_by=CREATOR.id)
+    first, undo = world["log"]["commits"]
+    assert undo["qid"] == first["qid"] and undo["files"] == {}
+    assert sorted(undo["delete"]) == sorted(first["files"])
+
+
+def test_edit_of_published_draft_commits_then_updates_the_row(world):
+    world["state"]["row"] = _published()
+    actions.update_draft(3, by=OWNER, name="Renamed", description="better")
+    (commit,) = world["log"]["commits"]
+    assert commit["qid"] == "Q1792200000555"
+    record = json.loads(commit["files"][fdo_path("Q1792200000555")])
+    assert record["profile"]["episerveBenchmark"] == {"status": "draft", "name": "Renamed", "description": "better",
+                                                       "owner": "episerve_user_16"}
+    assert record["profile"]["display_name"] == "Benchmark: Renamed"
+    assert world["log"]["updated"][0][1] == "Renamed" and world["log"]["syncs"] == [1]
+
+
+def test_edit_lakefs_failure_leaves_row_unchanged(world):
+    world["state"]["row"] = _published()
+    world["state"]["commit_fails"] = True
+    with pytest.raises(RuntimeError):
+        actions.update_draft(3, by=OWNER, name="Renamed")
+    assert world["log"]["updated"] == []
+
+
+def test_edit_row_failure_restores_the_object(world):
+    world["state"]["row"] = _published()
+    world["state"]["update_fails"] = True
+    with pytest.raises(RuntimeError, match="database"):
+        actions.update_draft(3, by=OWNER, name="Renamed")
+    edit, undo = world["log"]["commits"]
+    restored = json.loads(undo["files"][fdo_path("Q1792200000555")])
+    assert restored["profile"]["episerveBenchmark"]["name"] == "Flu"
+
+
+def test_edit_of_private_draft_writes_nothing_to_lakefs(world):
+    world["state"]["row"] = _row(materialized=None)
+    actions.update_draft(3, by=CREATOR, name="Renamed")
+    assert world["log"]["commits"] == [] and world["log"]["syncs"] == []
+    assert world["log"]["updated"][0][1] == "Renamed"
+
+
+def test_publish_private_draft(world):
+    world["state"]["row"] = _row(materialized=None)
+    qid = actions.publish_draft(3, by=CREATOR)
+    (commit,) = world["log"]["commits"]
+    assert commit["qid"] == qid and set(commit["files"]) == {fdo_path(qid), component_path(qid, DEFINITION)}
+    assert world["log"]["draft_qids"] == [(3, qid)] and world["log"]["syncs"] == [1]
+    record = json.loads(commit["files"][fdo_path(qid)])
+    assert record["profile"]["episerveBenchmark"]["owner"] == "episerve_user_7"
+
+
+def test_publish_by_other_user_is_403(world):
+    world["state"]["row"] = _row(materialized=None)
+    with pytest.raises(actions.Forbidden):
+        actions.publish_draft(3, by=OTHER)
+    with pytest.raises(actions.Forbidden):
+        actions.publish_draft(3, by=ADMIN_USER)
+    assert world["log"]["commits"] == []
+
+
+def test_publish_twice_is_409(world):
+    world["state"]["row"] = _published()
+    with pytest.raises(actions.Conflict):
+        actions.publish_draft(3, by=OWNER)
+    world["state"]["row"] = _final()
+    with pytest.raises(actions.Conflict):
+        actions.publish_draft(3, by=CREATOR)
+    assert world["log"]["commits"] == []
+
+
+def test_publish_row_failure_removes_object(world):
+    world["state"]["row"] = _row(materialized=None)
+    world["state"]["set_qid_fails"] = True
+    with pytest.raises(RuntimeError):
+        actions.publish_draft(3, by=CREATOR)
+    first, undo = world["log"]["commits"]
+    assert undo["qid"] == first["qid"] and sorted(undo["delete"]) == sorted(first["files"])
+
+
+def test_copy_gets_new_qid(world):
+    world["state"]["row"] = _published()
+    assert actions.copy_as_draft(3, created_by=OTHER.id) == 8
+    (commit,) = world["log"]["commits"]
+    assert commit["qid"] != "Q1792200000555" and world["log"]["qids"] == [commit["qid"]]
+    record = json.loads(commit["files"][fdo_path(commit["qid"])])
+    assert record["profile"]["episerveBenchmark"]["owner"] == "episerve_user_8"
+    assert record["profile"]["episerveBenchmark"]["name"] == "Flu (copy)"
+
+
+def test_delete_draft_removes_files_and_retires_row(world):
+    world["state"]["row"] = _published()
+    actions.delete_draft(3, by=OWNER)
+    (commit,) = world["log"]["commits"]
+    assert commit["files"] == {} and sorted(commit["delete"]) == sorted(
+        [fdo_path("Q1792200000555"), component_path("Q1792200000555", DEFINITION)])
+    assert world["log"]["retired"] == [3] and world["log"]["syncs"] == [1]
+
+
+def test_delete_draft_by_admin_and_not_by_others(world):
+    world["state"]["row"] = _published()
+    with pytest.raises(actions.Forbidden):
+        actions.delete_draft(3, by=OTHER)
+    actions.delete_draft(3, by=ADMIN_USER)
+    assert world["log"]["retired"] == [3]
+
+
+def test_delete_private_draft_only_retires_the_row(world):
+    actions.delete_draft(3, by=CREATOR)
+    assert world["log"]["commits"] == [] and world["log"]["retired"] == [3]
+
+
+def test_delete_final_is_409(world):
+    for row in (_final(), _final(retired_at="t")):
+        world["state"]["row"] = row
+        with pytest.raises(actions.Conflict):
+            actions.delete_draft(3, by=CREATOR)
+    assert world["log"]["commits"] == [] and world["log"]["retired"] == []
+
+
+def test_delete_lakefs_failure_keeps_the_row(world):
+    world["state"]["row"] = _published()
+    world["state"]["commit_fails"] = True
+    with pytest.raises(RuntimeError):
+        actions.delete_draft(3, by=OWNER)
+    assert world["log"]["retired"] == []
+
+
+def test_retire_of_a_published_draft_deletes_it(world):
+    world["state"]["row"] = _published()
+    actions.retire(3, by=OWNER)
+    assert world["log"]["commits"][0]["delete"] and world["log"]["retired"] == [3]
+
+
+def test_retire_of_a_private_draft_stays_database_only(world):
+    actions.retire(3, by=CREATOR)
+    assert world["log"]["commits"] == [] and world["log"]["retired"] == [3]
+
+
+def test_resolve_id_finds_draft_qid(world):
+    world["state"]["row"] = _published()
+    assert actions.resolve_id("Q1792200000555") == 3
+    assert actions.resolve_id("q1792200000555") == 3
+    with pytest.raises(actions.NotFound):
+        actions.resolve_id("Q1792200000556")
+
+
+def test_a_draft_qid_is_no_manifest(world):
+    from app.benchmarks.definition import draft_qid_from_row, materialized_from_row
+    row = _published()
+    assert draft_qid_from_row(row) == "Q1792200000555" and materialized_from_row(row) is None
+    assert draft_qid_from_row(_final(materialized=json.dumps(MANIFEST))) is None
+    assert draft_qid_from_row(_row(materialized=None)) is None
+    world["state"]["row"] = _published()
+    with pytest.raises(actions.NotFound):
+        actions.run_spec(3)
+
+
+def test_a_failed_sync_trigger_is_only_logged(world, monkeypatch, caplog):
+    monkeypatch.setattr(actions.prefect_client, "trigger_benchmark_sync",
+                        lambda: (_ for _ in ()).throw(RuntimeError("prefect down")))
+    assert _create(created_by=CREATOR.id) == 8
+    assert "benchmark sync" in caplog.text

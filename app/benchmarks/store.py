@@ -58,16 +58,26 @@ def _definition_params(name: str, description: str | None, b: Benchmark) -> tupl
             b.test_start, b.test_end, b.history_start, b.history_end, b.input_filename, covariates_json(b.covariates))
 
 
-def create_draft(name: str, description: str | None, benchmark: Benchmark, created_by: int | None = None) -> int:
-    """Insert a draft benchmark (made by the user with id ``created_by``) and return its id."""
+def _draft_qid_json(qid: str) -> str:
+    return json.dumps({"draft_qid": qid})
+
+
+def create_draft(name: str, description: str | None, benchmark: Benchmark, created_by: int | None = None,
+                 qid: str | None = None) -> int:
+    """Insert a draft benchmark (made by the user with id ``created_by``) and return its id.
+
+    ``qid`` is the QID of the draft's object in lakeFS; it is kept in the ``materialized`` column as
+    ``{"draft_qid": "<QID>"}`` (see ``definition.draft_qid_from_row``). Without it the draft is private.
+    """
     conn = _connect()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO benchmarks (name, description, dataset_qid, target_column, date_column, "
                 "filters, test_start, test_end, history_start, history_end, input_filename, covariates, "
-                "created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (*_definition_params(name, description, benchmark), created_by),
+                "materialized, created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (*_definition_params(name, description, benchmark), _draft_qid_json(qid) if qid else None,
+                 created_by),
             )
             conn.commit()
             return cur.lastrowid
@@ -106,6 +116,23 @@ def update_draft(benchmark_id: int, name: str, description: str | None, benchmar
             )
         conn.commit()
         return True
+    finally:
+        conn.close()
+
+
+def set_draft_qid(benchmark_id: int, qid: str) -> bool:
+    """Record the QID of the object a private draft was published as; False unless it is a private draft."""
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE benchmarks SET materialized = %s WHERE id = %s AND finalized_at IS NULL "
+                "AND retired_at IS NULL AND materialized IS NULL",
+                (_draft_qid_json(qid), benchmark_id),
+            )
+            updated = cur.rowcount == 1
+        conn.commit()
+        return updated
     finally:
         conn.close()
 
@@ -236,7 +263,8 @@ def list_drafts() -> list[dict]:
 
 
 def list_materialized() -> list[dict]:
-    """Id and generated-file manifest of every benchmark that has one, in any state."""
+    """Id and ``materialized`` column of every benchmark with a value there, in any state: the generated-file
+    manifest of a final benchmark, or ``{"draft_qid": …}`` of a published draft."""
     conn = _connect()
     try:
         with conn.cursor() as cur:
