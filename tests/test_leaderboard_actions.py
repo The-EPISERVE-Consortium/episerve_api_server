@@ -9,10 +9,11 @@ import pytest
 from app.leaderboard import actions
 from app.leaderboard.scoring import NotScorable
 from app.leaderboard.service import Entry
+from tests.conftest import ADMIN
 
 COMMIT = "0123abcd" * 8
 DATES = pd.to_datetime(["2022-01-05", "2022-01-12"])
-MANIFEST = {"version": 1, "repo": "benchmarks", "branch": "main", "commit": "ee" * 32,
+MANIFEST = {"version": 1, "qid": "Q1791000000001", "repo": "benchmarks", "branch": "main", "commit": "ee" * 32,
             "input": {"qid": "Q1791000000001", "component": "input.parquet", "columns": ["datum", "v"], "first_date": "2021-01-06",
                       "last_date": "2021-12-29"},
             "reference": {"qid": "Q1791000000002", "component": "reference.parquet", "sha256": "ab" * 32, "rows": 2}}
@@ -50,12 +51,14 @@ def world(monkeypatch):
         return 42
 
     monkeypatch.setattr(actions.store, "add_entry", add)
+    monkeypatch.setattr(actions.membership, "add", lambda qid, run_qid, by: "head")           # tested in
+    monkeypatch.setattr(actions.membership, "remove", lambda qid, run_qid, by=None: "head")   # test_leaderboard_membership
     monkeypatch.setattr(actions.store, "remove_entry", lambda bid, eid: log["removed"].append(eid) or eid == 9)
     return log
 
 
 def test_add_run_scores_against_the_reference_file_and_stores(world):
-    assert actions.add_run(3, "Q10") == 42
+    assert actions.add_run(3, "Q10", by=ADMIN) == 42
     entry = world["stored"][0]
     assert world["truth_calls"] == [MANIFEST]
     assert entry.run_qid == "Q10" and entry.truth_commit == "ee" * 32           # the benchmarks repo commit
@@ -66,13 +69,13 @@ def test_add_run_scores_against_the_reference_file_and_stores(world):
 
 def test_add_run_unknown_benchmark_retired_benchmark_and_unknown_run(world, monkeypatch):
     with pytest.raises(actions.NotFound):
-        actions.add_run(99, "Q10")
+        actions.add_run(99, "Q10", by=ADMIN)
     monkeypatch.setattr(actions.bstore, "get", lambda bid: {**FINAL_ROW, "retired_at": "2026-10-01 00:00:00"})
     with pytest.raises(actions.NotFound):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
     monkeypatch.setattr(actions.bstore, "get", lambda bid: dict(FINAL_ROW))
     with pytest.raises(actions.NotFound):
-        actions.add_run(3, "Q404")
+        actions.add_run(3, "Q404", by=ADMIN)
 
 
 def test_add_run_duplicate_is_a_conflict_before_any_heavy_work(world, monkeypatch):
@@ -84,7 +87,7 @@ def test_add_run_duplicate_is_a_conflict_before_any_heavy_work(world, monkeypatc
     monkeypatch.setattr(actions.ckan_client, "list_model_runs", must_not_run)
     monkeypatch.setattr(actions.loaders, "truth_from_reference", must_not_run)
     with pytest.raises(actions.Conflict):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
 
 
 def test_add_run_stores_nothing_when_the_truth_cannot_be_read(world, monkeypatch):
@@ -93,14 +96,14 @@ def test_add_run_stores_nothing_when_the_truth_cannot_be_read(world, monkeypatch
 
     monkeypatch.setattr(actions.loaders, "truth_from_reference", boom)
     with pytest.raises(RuntimeError):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
     assert world["stored"] == []
 
 
 def test_add_run_cannot_be_scored_propagates_and_stores_nothing(world, monkeypatch):
     monkeypatch.setattr(actions.ckan_client, "list_model_runs", lambda: [{**RUN, "status": "failed"}])
     with pytest.raises(NotScorable, match="failed"):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
     assert world["stored"] == []
 
 
@@ -108,20 +111,23 @@ def test_a_run_that_read_another_input_besides_the_file_is_refused(world, monkey
     other = {**RUN, "input_sources": [SOURCE, "https://doip.example/doip/retrieve/Q1/d.parquet"]}
     monkeypatch.setattr(actions.ckan_client, "list_model_runs", lambda: [other])
     with pytest.raises(NotScorable, match="exactly that file"):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
     assert world["stored"] == []
 
 
 def test_a_benchmark_without_generated_files_cannot_take_entries(world, monkeypatch):
     monkeypatch.setattr(actions.bstore, "get", lambda bid: {**FINAL_ROW, "materialized": None})
     with pytest.raises(actions.NotFound, match="generated input file"):
-        actions.add_run(3, "Q10")
+        actions.add_run(3, "Q10", by=ADMIN)
 
 
 def test_remove_entry(world):
-    actions.remove_entry(3, 9)
+    for entry_id in (9, 10):   # 10 is gone by the time the row is written
+        world["stored"].append(Entry(f"Q{entry_id}", "timesfm", "", {}, None, date(2021, 12, 31), "", 2, 2, {}, [],
+                                     entry_id=entry_id))
+    actions.remove_entry(3, 9, by=ADMIN)
     with pytest.raises(actions.NotFound):
-        actions.remove_entry(3, 10)
+        actions.remove_entry(3, 10, by=ADMIN)
     assert world["removed"] == [9, 10]
 
 
@@ -146,6 +152,7 @@ def test_a_removed_run_can_be_added_again(world, monkeypatch):
     stored = {}
 
     def add(bid, entry):
+        entry.entry_id = 7
         stored[7] = entry
         return 7
 
@@ -156,22 +163,22 @@ def test_a_removed_run_can_be_added_again(world, monkeypatch):
         return stored.pop(eid, None) is not None
 
     monkeypatch.setattr(actions.store, "remove_entry", remove)
-    assert actions.add_run(3, "Q10") == 7
+    assert actions.add_run(3, "Q10", by=ADMIN) == 7
     with pytest.raises(actions.Conflict):
-        actions.add_run(3, "Q10")
-    actions.remove_entry(3, 7)
+        actions.add_run(3, "Q10", by=ADMIN)
+    actions.remove_entry(3, 7, by=ADMIN)
     assert stored == {}
-    assert actions.add_run(3, "Q10") == 7
+    assert actions.add_run(3, "Q10", by=ADMIN) == 7
     assert stored[7].run_qid == "Q10"
 
 
 def test_add_run_requires_a_final_benchmark(world, monkeypatch):
     monkeypatch.setattr(actions.bstore, "get", lambda bid: {**FINAL_ROW, "finalized_at": None, "data_commit": None})
     with pytest.raises(actions.NotFound):
-        actions.add_run(3, "Q10")                                    # draft
+        actions.add_run(3, "Q10", by=ADMIN)                                    # draft
     monkeypatch.setattr(actions.bstore, "get", lambda bid: {**FINAL_ROW, "retired_at": "t"})
     with pytest.raises(actions.NotFound):
-        actions.add_run(3, "Q10")                                    # retired
+        actions.add_run(3, "Q10", by=ADMIN)                                    # retired
 
 
 def test_read_leaderboard_hides_drafts_but_shows_retired_boards(world, monkeypatch):

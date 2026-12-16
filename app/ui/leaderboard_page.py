@@ -94,6 +94,10 @@ def _is_logged_in() -> bool:
     return session.can("admin")
 
 
+def _current_user():
+    return session.current_user()
+
+
 _TABS = [("overview", "Overview"), ("data", "Data"), ("leaderboard", "Leaderboard")]
 _DEFAULT_TAB = "overview"
 # earlier tab names open the tab that now holds their content
@@ -551,7 +555,8 @@ def register_leaderboard_page() -> None:
 
             async def add_selection():
                 qids = [row["qid"] for row in candidates.selected]
-                if not _is_logged_in():
+                user = _current_user()
+                if not _is_logged_in() or user is None:
                     ui.notify(_LOGIN_EXPIRED, type="warning")
                     return
                 if not qids:
@@ -562,7 +567,7 @@ def register_leaderboard_page() -> None:
                 added, refused = [], []
                 for qid in qids:  # one after the other: every run is scored and stored on its own
                     try:
-                        await run.io_bound(lambda q=qid: actions.add_run(selected, q))
+                        await run.io_bound(lambda q=qid: actions.add_run(selected, q, by=user))
                         added.append(qid)
                     except (NotScorable, actions.Conflict, actions.NotFound, LoadError) as err:
                         refused.append(f"{qid}: {err}")

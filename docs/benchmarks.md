@@ -122,6 +122,19 @@ points are stored in the MariaDB database `benchmarks`, and reading a leaderboar
 that database. Removing an entry hides it (soft delete); adding the run again recomputes it.
 **Adding and removing entries is for admins only.**
 
+Which runs are on a leaderboard is recorded in `leaderboard.json` in the folder of the benchmark's
+object in the lakeFS repository `benchmarks` (next to the FDO, not a component):
+
+```json
+{"schema_version": 1, "benchmark": "Q1792274309877",
+ "runs": [{"run_qid": "Q1792300000123", "added_at": "2026-12-16T09:30:00Z", "added_by": "episerve_user_16"}]}
+```
+
+`runs` is sorted by `run_qid`; `added_by` is the admin's pseudonym or `null`. Every addition or
+removal is one commit, made before the entry's row is written or soft-deleted. If lakeFS fails, the
+row stays as it was; if the database fails after the commit, repeating the request completes it.
+The file holds no scores, and leaderboards are read from the database.
+
 A run can be added only if:
 
 - its status is `success`;

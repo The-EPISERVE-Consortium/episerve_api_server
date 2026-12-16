@@ -252,6 +252,21 @@ def read_benchmark_component(commit: str, qid: str, filename: str, max_bytes: in
     return data
 
 
+def read_benchmark_leaderboard(commit: str, qid: str) -> bytes | None:
+    """The ``leaderboard.json`` of a benchmark object as it is at a commit, or None when it is not there.
+
+    Raises:
+        ValueError: If the commit or QID is malformed.
+    """
+    if not _COMMIT.fullmatch(commit or "") or not _QID.fullmatch(qid or ""):
+        raise ValueError("Invalid commit or object name.")
+    repo = lakefs.Repository(settings.lakefs_benchmarks_repo, client=_client())
+    try:
+        return repo.ref(commit).object(f"{_shard_qid(qid)}/leaderboard.json").reader().read()
+    except NotFoundException:
+        return None
+
+
 def read_benchmark_fdo(commit: str, qid: str, max_bytes: int) -> dict:
     """Read generated object metadata at its exact frozen repository version.
 

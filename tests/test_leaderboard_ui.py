@@ -5,6 +5,8 @@ import json
 from datetime import date
 
 import pytest
+
+from tests.conftest import ADMIN
 from nicegui import events, ui
 
 from app.leaderboard.entries import Benchmark
@@ -263,7 +265,8 @@ def test_adding_the_selection_scores_each_run_and_reports_the_ones_that_were_ref
     _candidates(monkeypatch, two)
     added = []
 
-    def add(bid, qid):
+    def add(bid, qid, *, by):
+        assert by is ADMIN
         if qid == "Q13":
             raise NotScorable("forecast covers 1 of 2 dates in the test window")
         added.append((bid, qid))
@@ -313,7 +316,7 @@ def _expired(monkeypatch):
 def test_expired_login_blocks_add_run(monkeypatch):
     _candidates(monkeypatch)
     called = []
-    monkeypatch.setattr(leaderboard_page.actions, "add_run", lambda bid, qid: called.append(qid) or 1)
+    monkeypatch.setattr(leaderboard_page.actions, "add_run", lambda bid, qid, **kw: called.append(qid) or 1)
     notes = _capture_notify(monkeypatch)
 
     async def scenario(out, client, find, drain):
@@ -329,7 +332,7 @@ def test_expired_login_blocks_add_run(monkeypatch):
 def test_unexpected_write_errors_are_generic_and_logged(monkeypatch, caplog):
     _candidates(monkeypatch)
 
-    def boom(bid, qid):
+    def boom(bid, qid, **kw):
         raise RuntimeError("Can't connect to MySQL server on 'db.internal'")
 
     monkeypatch.setattr(leaderboard_page.actions, "add_run", boom)

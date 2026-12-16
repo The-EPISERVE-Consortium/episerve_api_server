@@ -1,7 +1,9 @@
 """Add and remove leaderboard entries on final benchmarks, read stored boards.
 
 This is the only place that writes the leaderboard. Scores are computed here, once,
-when a run is added; reading a board only queries the database.
+when a run is added; reading a board only queries the database. Which runs are on a board
+is recorded in lakeFS as well (:mod:`app.leaderboard.membership`): that file is written
+first and the database row second, both under the lock of the benchmark objects.
 """
 
 import logging
@@ -9,15 +11,16 @@ import logging
 import pandas as pd
 import requests
 
-from app.benchmarks import store as bstore
+from app.benchmarks import objects, store as bstore
 from app.benchmarks.definition import materialized_from_row
 from app.benchmarks.errors import Conflict, NotFound
 from app.clients import ckan as ckan_client
 from app.config import settings
-from app.leaderboard import loaders, scoring, store
+from app.leaderboard import loaders, membership, scoring, store
 from app.leaderboard.entries import Benchmark
 from app.leaderboard.loaders import LoadError
 from app.leaderboard.service import Leaderboard, rank_entries
+from app.users import User
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,14 @@ def _manifest(row: dict) -> dict:
     return manifest
 
 
+def _object_qid(row: dict) -> str:
+    """The QID of the object that holds the files of a final benchmark, and with them its leaderboard file."""
+    qid = _manifest(row).get("qid")
+    if not qid:
+        raise Conflict(f"Benchmark {row['id']} has no object of its own to record its leaderboard in.")
+    return qid
+
+
 def _load_predictions(run: dict, benchmark: Benchmark) -> pd.DataFrame:
     resource_id = run.get("predictions_resource_id")
     if not resource_id:
@@ -48,8 +59,11 @@ def _load_predictions(run: dict, benchmark: Benchmark) -> pd.DataFrame:
     return loaders.load_predictions(records, benchmark)
 
 
-def add_run(benchmark_id: int, run_qid: str) -> int:
-    """Score a model run against a final benchmark and store the entry.
+def add_run(benchmark_id: int, run_qid: str, *, by: User) -> int:
+    """Score a model run against a final benchmark, record it in the leaderboard file and store the entry.
+
+    A run that cannot be scored writes nothing, and a failed commit stores no entry. When the database write
+    fails after the commit, adding the run again completes it.
 
     The truth is read from the benchmark's generated reference file (checked against its stored hash), and the run is
     accepted only if it read exactly the benchmark's generated input file, in the stored version, and nothing else.
@@ -59,13 +73,14 @@ def add_run(benchmark_id: int, run_qid: str) -> int:
 
     Raises:
         NotFound: Benchmark missing, draft or retired, or run unknown.
-        Conflict: The run is already on the leaderboard.
+        Conflict: The run is already on the leaderboard, or the benchmark has no object of its own.
+        objects.Pending: The benchmarks branch holds uncommitted changes.
         scoring.NotScorable: The run cannot be scored (reason in the message).
         LoadError: The truth cannot be read.
     """
     row = _final_benchmark(benchmark_id)
-    if run_qid in {e.run_qid for e in store.list_entries(benchmark_id)}:
-        raise Conflict(f"Run {run_qid} is already on this leaderboard.")
+    _refuse_duplicate(benchmark_id, run_qid)
+    _object_qid(row)
     benchmark = bstore.benchmark_from_row(row)
     run = next((r for r in ckan_client.list_model_runs() if r["qid"] == run_qid), None)
     if run is None:
@@ -78,20 +93,43 @@ def add_run(benchmark_id: int, run_qid: str) -> int:
         load_params=lambda qid: loaders.fetch_run_params(qid, settings.doip_url),
         manifest=manifest,
     )
-    try:
-        return store.add_entry(benchmark_id, entry)
-    except store.DuplicateEntry as exc:
-        raise Conflict(str(exc)) from exc
+    with objects.lock:
+        qid = _object_qid(_final_benchmark(benchmark_id))     # scoring took a while: it may be retired by now
+        _refuse_duplicate(benchmark_id, run_qid)
+        membership.add(qid, run_qid, by.id)
+        try:
+            return store.add_entry(benchmark_id, entry)
+        except store.DuplicateEntry as exc:
+            raise Conflict(str(exc)) from exc
 
 
-def remove_entry(benchmark_id: int, entry_id: int) -> None:
-    """Soft-remove an entry (recompute by adding the run again).
+def _refuse_duplicate(benchmark_id: int, run_qid: str) -> None:
+    if run_qid in {e.run_qid for e in store.list_entries(benchmark_id)}:
+        raise Conflict(f"Run {run_qid} is already on this leaderboard.")
+
+
+def remove_entry(benchmark_id: int, entry_id: int, *, by: User) -> None:
+    """Take the entry's run out of the leaderboard file, then soft-remove the entry (recompute by adding the run again).
+
+    A failed commit leaves the entry as it is. When the database write fails after the commit, removing the
+    entry again completes it.
 
     Raises:
         NotFound: No active entry with that id on the benchmark.
+        Conflict: The benchmark has no object of its own.
+        objects.Pending: The benchmarks branch holds uncommitted changes.
     """
-    if not store.remove_entry(benchmark_id, entry_id):
-        raise NotFound(f"Entry {entry_id} not found on benchmark {benchmark_id}")
+    missing = f"Entry {entry_id} not found on benchmark {benchmark_id}"
+    with objects.lock:
+        row = bstore.get(benchmark_id)
+        if row is None:
+            raise NotFound(missing)
+        entry = next((e for e in store.list_entries(benchmark_id) if e.entry_id == entry_id), None)
+        if entry is None:
+            raise NotFound(missing)
+        membership.remove(_object_qid(row), entry.run_qid, by=by.id)
+        if not store.remove_entry(benchmark_id, entry_id):
+            raise NotFound(missing)
 
 
 def read_leaderboard(benchmark_id: int, rank_by: str = "mae", best_per_model: bool = True) -> Leaderboard:
