@@ -29,7 +29,7 @@ def _table_row(row: dict) -> dict:
     context = row.get("context")
     if isinstance(context, (dict, list)):
         context = json.dumps(context, ensure_ascii=False)
-    return {**row, "logged_at": str(row.get("logged_at") or ""), "context": context or ""}
+    return {**row, "logged_at": str(row.get("logged_at") or ""), "ip": row.get("ip") or "", "context": context or ""}
 
 
 def register_logs_page() -> None:
@@ -46,6 +46,7 @@ def register_logs_page() -> None:
                 {"name": "logged_at", "label": "Time", "field": "logged_at", "align": "left"},
                 {"name": "process_name", "label": "Process", "field": "process_name", "align": "left"},
                 {"name": "level", "label": "Level", "field": "level", "align": "left"},
+                {"name": "ip", "label": "IP", "field": "ip", "align": "left"},
                 {"name": "message", "label": "Message", "field": "message", "align": "left"},
                 {"name": "context", "label": "Context", "field": "context", "align": "left"},
             ]

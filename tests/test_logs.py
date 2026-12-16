@@ -63,8 +63,16 @@ def test_a_valid_entry_is_inserted(client, connect):
     response = client.post("/logs", json=ENTRY, headers=GOOD)
     assert response.status_code == 201 and response.json() == {"status": "stored"}
     cursor = connect.return_value.cursor.return_value.__enter__.return_value
-    assert cursor.execute.call_args.args[1] == ("doip-server", "INFO", "started", '{"port": 3567}')
+    assert cursor.execute.call_args.args[1] == ("doip-server", "INFO", None, "started", '{"port": 3567}')
     connect.return_value.close.assert_called_once()
+
+
+def test_the_ip_is_stored_in_its_own_column(client, connect):
+    assert client.post("/logs", json={**ENTRY, "ip": "198.51.100.4"}, headers=GOOD).status_code == 201
+    cursor = connect.return_value.cursor.return_value.__enter__.return_value
+    sql, values = cursor.execute.call_args.args
+    assert "(process_name, level, ip, message, context)" in sql
+    assert values == ("doip-server", "INFO", "198.51.100.4", "started", '{"port": 3567}')
 
 
 def test_an_unavailable_database_is_a_503_without_details(client, connect):

@@ -23,7 +23,7 @@ def list_recent(level: str | None = None, limit: int = 50, offset: int = 0) -> l
         with conn.cursor() as cur:
             where = " WHERE level = %s" if level else ""
             params = (level, limit, offset) if level else (limit, offset)
-            cur.execute("SELECT id, logged_at, process_name, level, message, context "
+            cur.execute("SELECT id, logged_at, process_name, level, ip, message, context "
                         "FROM process_logs" + where + " ORDER BY id DESC LIMIT %s OFFSET %s", params)
             return cur.fetchall()
     finally:

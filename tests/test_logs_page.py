@@ -128,6 +128,18 @@ def test_a_failing_query_shows_a_message_and_is_logged(monkeypatch, reads, caplo
     assert any(r.exc_info and "SELECT command denied" in str(r.exc_info[1]) for r in caplog.records)
 
 
+def test_the_ip_has_its_own_column(monkeypatch, reads):
+    monkeypatch.setattr(logs_page.process_logs, "list_recent",
+                        lambda level, limit, offset: [{**rows(level, 1, 0)[0], "ip": "198.51.100.4"}])
+
+    def after(out, client, find, drain):
+        table = find(ui.table)[0]
+        assert "ip" in [column["field"] for column in table.columns]
+        assert table.rows[0]["ip"] == "198.51.100.4"
+
+    _render(monkeypatch, after)
+
+
 def test_columns_do_not_offer_sorting_of_a_single_page(monkeypatch, reads):
     def after(out, client, find, drain):
         assert not any(column.get("sortable") for column in find(ui.table)[0].columns)
