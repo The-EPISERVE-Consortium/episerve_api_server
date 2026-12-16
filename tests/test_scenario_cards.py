@@ -295,3 +295,31 @@ def test_a_pdf_that_cannot_be_rendered_has_no_preview(catalog, card, monkeypatch
 
 def test_a_card_without_a_pdf_has_no_preview(catalog, card):
     assert client.get(f"/scenario-cards/{QID}/pdf/preview.png").status_code == 404
+
+
+# --- GET /scenario-cards/{qid}/model-parameters/{formalism} ---
+
+def test_the_model_parameters_come_from_the_pinned_card_and_the_scenario(catalog, card):
+    body = client.get(f"/scenario-cards/{QID}/model-parameters/seir").json()
+    assert body["qid"] == QID and body["status"] == "draft" and body["formalism"] == "seir"
+    assert [(p["parameter"], p["status"], p["value"]) for p in body["parameters"]] == [
+        ("reproduction_number", "ready", 4.9), ("latent_period", "ready", 3.9), ("infectious_period", "ready_manual", 6.0)]
+    assert body["complete"] is True and body["derived"]["beta"] == pytest.approx(4.9 / 6.0)
+    assert body["start"]["population"] == 1000000 and body["start"]["initial"] == {"exposed": 2e-05, "infectious": 3e-05}
+    assert body["pathogen_card"]["qid"] == PATHOGEN_QID
+
+
+def test_the_model_parameters_of_an_unknown_formalism_are_404(catalog, card):
+    assert client.get(f"/scenario-cards/{QID}/model-parameters/sirs").status_code == 404
+
+
+def test_the_model_parameters_of_an_unknown_card_are_404(catalog, card):
+    assert client.get("/scenario-cards/Q1234/model-parameters/seir").status_code == 404
+
+
+def test_without_the_pinned_card_the_records_are_invalid(catalog, card):
+    _, _, store = card
+    store.clear()
+    body = client.get(f"/scenario-cards/{QID}/model-parameters/seir").json()
+    assert body["complete"] is False
+    assert [p["status"] for p in body["parameters"]] == ["invalid", "invalid", "ready_manual"]

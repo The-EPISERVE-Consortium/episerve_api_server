@@ -25,11 +25,13 @@ from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
 from app.config import settings
 from app.pathogen_cards import edit
+from app.pathogen_cards import model_parameters as pathogen_model_parameters
 from app.scenario_cards import actions, store
+from app.scenario_cards import model_parameters
 from app.schemas import (
     CardWithdraw,
     PathogenCardReason, PathogenCardStored, ScenarioCard, ScenarioCardChange, ScenarioCardCreate,
-    ScenarioCardDocument, ScenarioCardHistoryEntry,
+    ScenarioCardDocument, ScenarioCardHistoryEntry, ScenarioCardModelParameters,
 )
 from app.users import User
 
@@ -247,6 +249,32 @@ def _read_pdf(qid: str, version: str | None) -> tuple[str, bytes, str]:
     if content is None:
         raise HTTPException(status_code=404, detail="the PDF is not there at this version")
     return entry["qid"].upper(), content, version
+
+
+@router.get("/{qid}/model-parameters/{formalism}", response_model=ScenarioCardModelParameters)
+def get_model_parameters(
+    qid: str,
+    formalism: str = Path(description=f"one of: {', '.join(pathogen_model_parameters.FORMALISMS)}"),
+    version: str | None = _VERSION,
+    release: str | None = _RELEASE,
+):
+    """The inputs of a formalism from the scenario and its starting state.
+
+    Each input is the value the scenario names: a record of the pinned pathogen card (read at the pinned
+    commit) or a value set by hand. ``status`` is ``ready``, ``ready_manual``, ``invalid`` (see ``problems``)
+    or ``missing``; nothing is averaged or chosen. A record with only a median is used with a warning.
+    ``start`` gives the population, the fraction in each state and the effectively susceptible fraction,
+    and ``not_used`` what a compartmental model leaves out (age groups, vaccination, severity).
+    Computed on every request; nothing is stored. Check the card's ``status``: a draft is not released.
+    """
+    if formalism not in pathogen_model_parameters.FORMALISMS:
+        raise HTTPException(status_code=404, detail=f"unknown formalism '{formalism}'; "
+                                                    f"known: {', '.join(pathogen_model_parameters.FORMALISMS)}")
+    entry, document, version = _read(qid, version, release)
+    _, pathogen_card = _read_pinned(document)
+    result = model_parameters.for_formalism(document, pathogen_card, formalism)
+    return {"qid": entry["qid"].upper(), "status": entry["status"], "card_version": entry["card_version"],
+            "version": version, **result}
 
 
 @router.get("/{qid}/pdf", responses={200: {"content": {"application/pdf": {}}}})

@@ -55,6 +55,7 @@ withdrawn later, the scenario stays readable and its `issues` carry a warning wi
 |---|---|
 | `GET /scenario-cards?status=` | the cards in the catalog: `published` (at least one version that is not withdrawn; default), `draft` (none) or `all` |
 | `GET /scenario-cards/{qid}?release=` or `?version=` | one card with its validation result and its `releases`: by default the latest published version, before the first one the working state; `release=1.1`, `release=working` or `version=<commit>` for another one. `document` holds the title and URL of its PDF, if it has one |
+| `GET /scenario-cards/{qid}/model-parameters/{formalism}?release=` or `?version=` | the inputs of `sir` or `seir` from the scenario and its starting state, see [Model parameters](#model-parameters) |
 | `GET /scenario-cards/{qid}/pdf?version=` | the PDF of the card (`404` if it has none) |
 | `GET /scenario-cards/{qid}/pdf/preview.png?version=` | the first page of the PDF as a PNG, 600 pixels wide (`422` if it cannot be rendered); the catalog shows it next to the summary |
 
@@ -73,6 +74,46 @@ read and is not stored; without the pinned card, `resolved` is empty.
 ```bash
 curl -s "$API/scenario-cards?status=all"
 curl -s "$API/scenario-cards/Q2455992909918" | jq '.valid, .issues'
+```
+
+## Model parameters
+
+`GET /scenario-cards/{qid}/model-parameters/{formalism}` (`sir` or `seir`; `app/scenario_cards/model_parameters.py`)
+gives what a compartmental model needs from the scenario: R0, the latent period D_E (SEIR only) and the
+infectious period D_I, and the starting state. It is the counterpart of the
+[pathogen card endpoint](pathogen-cards.md#model-parameters), with the same inputs, units and rates. A pathogen
+card holds many estimates and the user has to choose; a scenario has already chosen, so nothing is suggested or
+averaged. It is computed on every request and nothing is stored. `release`/`version` pick the card as for
+`GET /scenario-cards/{qid}`; check the card's `status`, a `draft` is not released.
+
+Each entry of `parameters` has the `status`:
+
+| Status | Meaning |
+|---|---|
+| `ready` | the scenario names a record of the pinned pathogen card (read at the pinned commit) and it can be used; `source` has the record and its DOI |
+| `ready_manual` | the value is set by hand; `source.text` is its source, and an "Assumption: ..." gets the warning `an assumption, not an estimate` |
+| `invalid` | the value cannot be used; `problems` says why |
+| `missing` | the scenario does not give this parameter |
+
+The rules are those of the pathogen card (the unit of the input, `%` becomes a proportion, R0 only
+`reproduction_type: basic`, a duration greater than 0), with these differences: a record with only a median is used
+as the value, with the warning `the record gives only a median; it is used as the value`, because the author of
+the scenario chose that record; a record that is excluded or superseded on the pinned card, is not there or is
+about another parameter is `invalid`; without the pinned card every record is `invalid`, while hand-set values
+still count. `complete` is true when every input has a value, `derived` holds the rates (`null` while an input has
+none) and `rules` is the version of these rules.
+
+`start` is the starting state: `population`, `initial` (fraction of the population in each state, weighted by
+`age_shares` when the card has age groups) and `effective_susceptible`, the fraction that can be infected: those not
+yet in a state, less the protected. Protection is `population.protection.infection` if the card gives it, otherwise
+the coverage times the effectiveness against infection of each vaccination level
+(`effective_susceptible_basis` names which). A compartmental model without a protected state cannot use the
+vaccination itself; `not_used` lists what it leaves out (age groups, vaccination and protection, severity and
+hospital stay). An unknown formalism is `404`.
+
+```bash
+curl -s "$API/scenario-cards/Q4681400746424/model-parameters/seir" | jq '.complete, .derived, .start'
+episerve scenario-card model-parameters Q4681400746424
 ```
 
 ## Writing

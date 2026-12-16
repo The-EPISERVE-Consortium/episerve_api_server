@@ -206,6 +206,33 @@ class PathogenCardModelParameters(_CardAt, _Formalism):
     subtypes: list[ModelParametersOfSubtype]
 
 
+class ScenarioModelParameter(ModelInput):
+    status: Literal["ready", "ready_manual", "invalid", "missing"]
+    value: float | None = None
+    source: dict[str, Any] | None = None  # {type: record, record, doi} or {type: manual, text}
+    problems: list[str] = []             # why the value cannot be used (status invalid or missing)
+    warnings: list[str] = []
+
+
+class ScenarioModelStart(BaseModel):
+    population: int | None = None
+    age_groups: int | None = None        # the number of age groups, when there is more than one
+    initial: dict[str, float] = {}       # fraction of the population in each state other than susceptible
+    effective_susceptible: float         # the fraction that can be infected, from protection or vaccination
+    effective_susceptible_basis: str
+    not_used: list[str] = []             # what a compartmental model leaves out
+
+
+class ScenarioCardModelParameters(_CardAt, _Formalism):
+    pathogen_card: dict[str, Any] | None = None   # the pinned card: qid, version, commit
+    subtype: str | None = None
+    complete: bool                       # every input has a value
+    parameters: list[ScenarioModelParameter]
+    derived: dict[str, float | None]     # the rates from the values; None while an input has none
+    warnings: list[str] = []
+    start: ScenarioModelStart
+
+
 class PathogenCardCreate(BaseModel):
     """A new card: its name gives the QID; the server adds status, version, record ids and the FDO."""
 
