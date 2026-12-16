@@ -615,8 +615,11 @@ def register_benchmarks_page() -> None:
                                         with ui.row().classes("epi-benchmark-catalog-management"):
                                             ui.button("Copy as draft", on_click=lambda b=b: copy(b["id"])
                                                       ).props("flat dense size=sm")
-                                            ui.button("Retire", on_click=lambda b=b: guarded(
-                                                lambda: _retire_dialog(b, reload))).props("flat dense size=sm color=negative")
+                                            viewer = _current_user()
+                                            if viewer and bactions.may_change(b, viewer):
+                                                ui.button("Retire", on_click=lambda b=b: guarded(
+                                                    lambda: _retire_dialog(b, reload))
+                                                          ).props("flat dense size=sm color=negative")
                 with ui.row().classes("epi-benchmark-catalog-pagination"):
                     with ui.row().classes("items-center gap-2"):
                         ui.label("Records per page:")

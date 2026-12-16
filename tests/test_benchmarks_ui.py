@@ -689,3 +689,14 @@ def test_the_check_lists_the_columns_of_the_generated_input(monkeypatch):
     assert "Generated model input: 120 rows, 3 columns" in out["labels"]
     assert "wetter__temp (25% empty)" in out["labels"] and "datum" in out["labels"]
 
+
+
+def test_retire_is_shown_on_a_final_benchmark_only_to_users_who_may_use_it(monkeypatch):
+    from app.benchmarks import actions
+    monkeypatch.setattr(actions, "may_change", lambda row, user: True)
+    out = _render(monkeypatch, drafts=(), logged_in=True)
+    assert len(_retire_buttons(out["find"])) == 1
+    monkeypatch.setattr(actions, "may_change", lambda row, user: False)
+    out = _render(monkeypatch, drafts=(), logged_in=True)
+    assert _retire_buttons(out["find"]) == []
+    assert button(out["find"], "Copy as draft") is not None          # copying stays open to everyone logged in
