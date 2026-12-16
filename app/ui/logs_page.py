@@ -36,7 +36,7 @@ def register_logs_page() -> None:
     # the first read is awaited before the page is sent; allow for the database timeouts
     @ui.page("/ui/logs", response_timeout=20)
     async def logs_page(request: Request):
-        if not require_login("blackboard"):
+        if not require_login():
             return
         header("/ui/logs")
         with ui.column().classes("epi-page-padding w-full"):
@@ -65,11 +65,11 @@ def register_logs_page() -> None:
                               on_change=lambda e: change_page(e.value))
 
             def allowed() -> bool:
-                if session.can("blackboard"):
+                if session.can():
                     return True
                 state["result"], state["error"] = None, False
                 render_rows.refresh()
-                require_login("blackboard")     # says why and leaves the page
+                require_login()     # says why and leaves the page
                 return False
 
             async def load():

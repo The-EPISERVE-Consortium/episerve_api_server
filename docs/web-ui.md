@@ -12,7 +12,7 @@ The landing page is served at `/`. The NiceGUI entry point `/ui` redirects to `/
 | Benchmarks | `/ui/benchmarks` | the benchmarks; designing and managing drafts |
 | Benchmark | `/ui/benchmarks/{id}` | one benchmark: overview, data, leaderboard |
 | AI Blackboard | `/ui/blackboard` | task monitoring and routing controls |
-| Logs | `/ui/logs` | process log entries, filtered by severity (right `blackboard`) |
+| Logs | `/ui/logs` | process log entries, filtered by severity; for every logged-in user |
 
 Every page except the AI blackboard, the logs and the login page shows a gray **API box** under the top
 bar with the `curl` command for what the page shows (`/datasets`, `/models`, `/model-runs`,

@@ -59,10 +59,9 @@ def test_filter_and_page_changes_read_the_matching_rows(monkeypatch, reads):
 
 
 @pytest.mark.parametrize("action", ["filter", "page"])
-@pytest.mark.parametrize("user", [None, SimpleNamespace(can=lambda right: False)], ids=["logged-out", "right-removed"])
-def test_nothing_is_read_or_shown_once_access_is_gone(monkeypatch, reads, action, user):
+def test_nothing_is_read_or_shown_once_the_user_is_logged_out(monkeypatch, reads, action):
     async def after(out, client, find, drain):
-        monkeypatch.setattr(session, "current_user", lambda: user)
+        monkeypatch.setattr(session, "current_user", lambda: None)
         if action == "filter":
             find(ui.select)[0].set_value("ERROR")
         else:
@@ -146,3 +145,13 @@ def test_queries_have_a_read_timeout(monkeypatch, call):
     monkeypatch.setattr(client_module.pymysql, "connect", connect)
     call()
     assert connect.call_args.kwargs["read_timeout"] == 5
+
+
+def test_a_logged_in_user_without_any_rights_sees_the_logs(monkeypatch, reads):
+    monkeypatch.setattr(session, "current_user", lambda: SimpleNamespace(can=lambda right: right is None))
+
+    def after(out, client, find, drain):
+        assert len(find(ui.table)[0].rows) == 50
+
+    _render(monkeypatch, after)
+    assert reads == [(None, 0)]
