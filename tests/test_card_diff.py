@@ -28,8 +28,14 @@ def test_added_and_removed():
 
 def test_changed_value_names_the_field():
     assert compare(card(rec(1)), card(rec(1, summary={"mean": 6.0})))["records"] == [
-        {"id": "ev-0001", "change": "changed", "fields": [{"field": "summary.mean", "old": 5.0, "new": 6.0}]},
+        {"id": "ev-0001", "change": "changed", "about": {}, "fields": [{"field": "summary.mean", "old": 5.0, "new": 6.0}]},
     ]
+
+
+def test_a_changed_record_says_which_estimate_it_is():
+    about = {"parameter": "serial_interval", "unit": "days", "context": {"region": "Ohio"}}
+    answer = compare(card(rec(1, **about)), card(rec(1, **about, summary={"mean": 6.0})))
+    assert answer["records"][0]["about"] == about
 
 
 @pytest.mark.parametrize("old, new, kind", [

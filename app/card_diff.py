@@ -64,6 +64,7 @@ def compare(old: dict, new: dict) -> dict:
         elif b is None:
             records.append({"id": record_id, "change": "removed", "record": a})
         elif changes := field_changes(a, b):
-            records.append({"id": record_id, "change": _kind(a, b), "fields": changes})
+            about = {k: b[k] for k in ("parameter", "unit", "context") if k in b}
+            records.append({"id": record_id, "change": _kind(a, b), "about": about, "fields": changes})
     header = [{k: v for k, v in content_of(c).items() if k != "records"} for c in (old, new)]
     return {"fields": field_changes(*header), "records": records}

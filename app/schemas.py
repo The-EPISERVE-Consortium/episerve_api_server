@@ -136,7 +136,7 @@ class PathogenCardDiff(BaseModel):
     from_: CardDiffSide = Field(alias="from")
     to: CardDiffSide
     fields: list[dict[str, Any]]         # changes outside the records: {field, old, new}
-    records: list[dict[str, Any]]        # {id, change, fields} or, for added and removed ones, {id, change, record}
+    records: list[dict[str, Any]]        # {id, change, about, fields} or, for added and removed ones, {id, change, record}
 
 
 class ModelInput(BaseModel):
