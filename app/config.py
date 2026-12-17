@@ -20,6 +20,9 @@ class Settings:
     lakefs_scenario_cards_repo: str = os.environ.get("LAKEFS_SCENARIO_CARDS_REPO") or "scenario-cards"
     lakefs_branch: str = os.environ.get("LAKEFS_BRANCH", "main")
 
+    # contact address sent to Unpaywall when looking for the full text of a publication; empty: Unpaywall is not asked
+    unpaywall_email: str = os.environ.get("UNPAYWALL_EMAIL", "")
+
     # CKAN
     ckan_url: str = os.environ.get("CKAN_URL") or "https://data.episerve.zib.de"
 
