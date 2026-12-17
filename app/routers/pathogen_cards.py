@@ -14,7 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from lakefs.exceptions import LakeFSException
 from urllib3.exceptions import HTTPError as Urllib3Error
 
-from app import card_releases
+from app import card_diff, card_releases
 from app.clients import ckan as ckan_client
 from app.clients import doip as doip_client
 from app.auth import optional_user, require_right
@@ -22,7 +22,7 @@ from app.pathogen_cards import actions, edit, model_parameters, store
 from app.publications import actions as publication_actions
 from app.schemas import (
     CardWithdraw,
-    PathogenCard, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
+    PathogenCard, PathogenCardDiff, PathogenCardChange, PathogenCardCreate, PathogenCardDocument, PathogenCardEvidence,
     PathogenCardHistoryEntry, PathogenCardModelOverview, PathogenCardModelParameters, PathogenCardReason, PathogenCardSupersede, PathogenCardStored, PathogenCardReview, PathogenCardSubtype, PathogenCardSubtypeName,
 )
 from app.users import User
@@ -188,6 +188,60 @@ def get_evidence(
     if population:
         records = [r for r in records if _dict(r.get("context")).get("population") == population]
     return {**_card_at(qid, entry, version), "records": records, "categories": CATEGORIES}
+
+
+_SIDE = r"^([0-9]+\.[0-9]+|working)$"
+
+
+def _releases(entry: dict) -> list[dict]:
+    """The published versions from the record at the head: the catalog follows a publication with some delay."""
+    try:
+        fdo_raw = store.read_raw(entry["qid"], store.head())[0]
+        return card_releases.of(json.loads(fdo_raw or b"{}"))
+    except Exception as e:
+        logger.warning("lakeFS error: %s", e)
+        raise HTTPException(status_code=502, detail="lakeFS error")
+
+
+@router.get("/{qid}/diff", response_model=PathogenCardDiff)
+def get_diff(
+    qid: str,
+    from_: str | None = Query(None, alias="from", pattern=_SIDE,
+                              description="the older version, e.g. 1.0 (default: the published version before `to`)"),
+    to: str | None = Query(None, pattern=_SIDE,
+                           description="the newer version, e.g. 1.1, or 'working' for the card as it is now "
+                                       "(default: the latest published version)"),
+):
+    """What changed between two versions of a card: records added, excluded, superseded, included again or changed
+    (with old and new values), and changes to the rest of the card's content, such as the notes. Title, description
+    and licence are not part of a version and are not compared. Withdrawn versions are skipped by the defaults and
+    can be compared by naming them.
+    """
+    entry = next((c for c in _catalog() if c["qid"].upper() == qid.upper()), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"unknown pathogen card '{qid}'")
+    if entry["access"] == "restricted":
+        raise HTTPException(status_code=403, detail="access to this pathogen card is restricted")
+    if from_ is None or to is None:
+        releases = _releases(entry)
+        usable = sorted((r["version"] for r in releases if not r.get("withdrawn")),
+                        key=lambda v: tuple(map(int, v.split("."))))
+        if to is None:
+            if not usable:
+                raise HTTPException(status_code=422, detail="the card has no published version; give from and to")
+            to = usable[-1]
+        if from_ is None:
+            older = usable if to == "working" else [
+                v for v in usable if tuple(map(int, v.split("."))) < tuple(map(int, to.split(".")))]
+            if not older:
+                raise HTTPException(status_code=422, detail=f"there is no published version before {to}; give from")
+            from_ = older[-1]
+    sides, documents = {}, {}
+    for side, release in (("from", from_), ("to", to)):
+        read, document, commit = _read(qid, None, release)
+        sides[side] = {"release": release, "status": read["status"], "commit": commit}
+        documents[side] = document
+    return {"qid": qid.upper(), **sides, **card_diff.compare(documents["from"], documents["to"])}
 
 
 def _card_at(qid: str, entry: dict, version: str) -> dict:

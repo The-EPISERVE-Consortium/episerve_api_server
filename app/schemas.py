@@ -123,6 +123,22 @@ class PathogenCardEvidence(BaseModel):
     categories: list[dict[str, Any]] = []    # the parameter categories, in display order
 
 
+class CardDiffSide(BaseModel):
+    """One of the two compared states of a card."""
+
+    release: str                         # the version, e.g. 1.0, or "working"
+    status: str                          # published, withdrawn or draft
+    commit: str
+
+
+class PathogenCardDiff(BaseModel):
+    qid: str
+    from_: CardDiffSide = Field(alias="from")
+    to: CardDiffSide
+    fields: list[dict[str, Any]]         # changes outside the records: {field, old, new}
+    records: list[dict[str, Any]]        # {id, change, fields} or, for added and removed ones, {id, change, record}
+
+
 class ModelInput(BaseModel):
     """A card parameter a formalism needs."""
 
