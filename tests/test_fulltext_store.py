@@ -77,3 +77,38 @@ def test_a_failed_commit_resets_only_its_own_paths(use):
     with pytest.raises(OSError):
         store.write_fulltext(QID, {"pdf": b"%PDF-", "html": b"<p>"}, "m", {})
     assert sorted(b.resets) == sorted([PDF, HTML])
+
+
+# ── delete ────────────────────────────────────────────────────────────────────
+
+def test_delete_removes_the_full_text_in_the_same_commit(use):
+    b = use(Branch([FDO, PDF, HTML]))
+    store.delete(QID, "m", {})
+    assert b.files == {} and len(b.commits) == 1
+
+
+def test_delete_without_full_text(use):
+    b = use(Branch([FDO]))
+    store.delete(QID, "m", {})
+    assert b.touched == [FDO]
+
+
+def test_delete_with_only_a_pdf(use):
+    b = use(Branch([FDO, PDF]))
+    store.delete(QID, "m", {})
+    assert sorted(b.touched) == sorted([FDO, PDF])
+
+
+def test_a_failed_delete_resets_every_touched_path(use):
+    b = use(Branch([FDO, PDF, HTML], fail_commit=True))
+    with pytest.raises(OSError):
+        store.delete(QID, "m", {})
+    assert sorted(b.resets) == sorted([FDO, PDF, HTML])
+
+
+def test_delete_leaves_other_publications_alone(use):
+    other = "Q999999"
+    theirs = store.fulltext_path(other, "pdf")
+    b = use(Branch([FDO, PDF, store.path(other), theirs]))
+    store.delete(QID, "m", {})
+    assert set(b.files) == {store.path(other), theirs}

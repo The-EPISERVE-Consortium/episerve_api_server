@@ -93,21 +93,25 @@ def write_fulltext(qid: str, files: dict[str, bytes], message: str, metadata: di
 
 
 def delete(qid: str, message: str, metadata: dict[str, str]) -> str:
-    """Remove the FDO and commit that (the old versions stay in the history); returns the commit id.
+    """Remove the FDO and the full-text files in one commit (the old versions stay in the history); returns the commit id.
 
     The branch must be clean first (else :class:`Pending`); a failed removal or commit is undone.
     """
     fdo_path = path(qid)
     branch = _repo().branch(settings.lakefs_branch)
     _clean_branch(branch)
+    fulltext = fdo_path.rsplit("/", 1)[0] + "/fulltext/"
+    paths = [fdo_path] + [entry.path for entry in branch.objects(prefix=fulltext)]
     try:
-        branch.object(fdo_path).delete()
+        for file_path in paths:
+            branch.object(file_path).delete()
         return branch.commit(message=message, metadata=metadata).id
     except Exception:
-        try:
-            branch.reset_changes(path_type="object", path=fdo_path)
-        except Exception:   # noqa: BLE001 -- keep the first error
-            pass
+        for file_path in paths:
+            try:
+                branch.reset_changes(path_type="object", path=file_path)
+            except Exception:   # noqa: BLE001 -- keep the first error
+                pass
         raise
 
 
