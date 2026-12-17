@@ -34,6 +34,7 @@ from app.config import settings
 from app.pathogen_cards.edit import Conflict, EditError, NotFound, bump, now
 from app.publications import doi as doi_lookup
 from app.publications import store
+from app.publications.fulltext import job as fulltext_job
 from app.qid import check_free
 
 log = logging.getLogger(__name__)
@@ -279,6 +280,9 @@ def create(user, publication: dict, keywords: list, license_id: str = "cc-zero",
         if dry_run:
             return _answer(qid, record, fdo, "create", head, issues, True, "not started (dry run)")
         version = _commit(qid, fdo, Change("create"), user, None)
+    publication_block = _dict(record.get("publication"))
+    if publication_block.get("doi"):
+        fulltext_job.enqueue(qid, publication_block["doi"], publication_block.get("title", ""), user)
     return _answer(qid, record, fdo, "create", version, issues, False, _start_sync())
 
 

@@ -37,6 +37,19 @@ def _no_pubmed(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_fulltext_download(request, monkeypatch):
+    """Adding a publication in a test starts no download (tests/test_fulltext_job.py tests the job)."""
+    if "real_enqueue" in request.keywords:
+        return
+    from app.publications.fulltext import job
+    monkeypatch.setattr(job, "enqueue", lambda *args: None)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_enqueue: the test calls the real fulltext job.enqueue")
+
+
+@pytest.fixture(autouse=True)
 def _known_users(monkeypatch):
     """Without a database: user 1 is an admin (the tests' AUTH headers belong to it)."""
     install_users(monkeypatch, ADMIN)

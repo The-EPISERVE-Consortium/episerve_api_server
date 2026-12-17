@@ -66,6 +66,32 @@ def write(qid: str, fdo: dict, message: str, metadata: dict[str, str]) -> str:
         raise
 
 
+def fulltext_path(qid: str, ext: str) -> str:
+    """The lakeFS path of the publication's full text (``pdf`` or ``html``). It is not a component of the FDO."""
+    return f"{lakefs_client._shard_qid(qid)}/fulltext/{qid.upper()}_fulltext.{ext}"
+
+
+def write_fulltext(qid: str, files: dict[str, bytes], message: str, metadata: dict[str, str]) -> str:
+    """Store the full-text files (keys ``pdf``, ``html``) in one commit; returns the commit id.
+
+    The same rules as :func:`write`: the branch must be clean first, and a failure is undone.
+    """
+    branch = _repo().branch(settings.lakefs_branch)
+    _clean_branch(branch)
+    paths = {fulltext_path(qid, ext): data for ext, data in files.items()}
+    try:
+        for file_path, data in paths.items():
+            branch.object(file_path).upload(data=data, mode="wb", pre_sign=False)
+        return branch.commit(message=message, metadata=metadata).id
+    except Exception:
+        for file_path in paths:
+            try:
+                branch.reset_changes(path_type="object", path=file_path)
+            except Exception:   # noqa: BLE001 -- keep the first error
+                pass
+        raise
+
+
 def delete(qid: str, message: str, metadata: dict[str, str]) -> str:
     """Remove the FDO and commit that (the old versions stay in the history); returns the commit id.
 

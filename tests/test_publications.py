@@ -400,3 +400,44 @@ def test_the_citing_entries_come_from_the_cited_by_extra(monkeypatch):
     assert asked == [f"extras_qid:{QID}", "extras_qid:(Q1 OR Q2)"]
     monkeypatch.setattr(ckan, "_get", lambda action, params: {"results": [entry(QID, "Paper")]})
     assert ckan.citing_entries(QID) == []
+
+
+# ── full text ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def queued(lake, monkeypatch):
+    from app.publications.fulltext import job
+    calls = []
+    monkeypatch.setattr(job, "enqueue", lambda qid, doi_, title, user: calls.append((qid, doi_, title, user.id)))
+    return calls
+
+
+def test_an_add_queues_the_full_text(queued):
+    create()
+    assert queued == [(QID, PUBLICATION["doi"], PUBLICATION["title"], EDITOR.id)]
+
+
+def test_an_import_queues_the_full_text(queued, monkeypatch):
+    block = {k: v for k, v in PUBLICATION.items() if k != "id"}
+    monkeypatch.setattr(doi, "lookup", lambda doi_, get=None: dict(block))
+    response = client.post("/publications/import-doi", json={"doi": PUBLICATION["doi"]}, headers=bearer(EDITOR))
+    assert response.status_code == 201, response.text
+    assert queued == [(QID, PUBLICATION["doi"], PUBLICATION["title"], EDITOR.id)]
+
+
+def test_no_full_text_for_a_dry_run(queued):
+    client.post("/publications?dry_run=true", json={"publication": PUBLICATION}, headers=bearer(EDITOR))
+    assert queued == []
+
+
+def test_no_full_text_for_a_refused_add(queued):
+    create(keywords=["astrology"], expect=422)
+    assert queued == []
+    create()
+    create(expect=409)
+    assert len(queued) == 1
+
+
+def test_no_full_text_without_a_doi(queued):
+    create({"title": "Flu in Berlin: a model", "authors": [{"name": "Müller, Eva"}], "year": 2019}, [])
+    assert queued == []
