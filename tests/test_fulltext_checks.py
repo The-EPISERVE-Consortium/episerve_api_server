@@ -78,3 +78,15 @@ def test_list_aside_and_form_text_does_not_count():
     for tag in ("li", "aside", "form"):
         page = f"<h1>{T}</h1><h2>Introduction</h2><{tag}><p>{'word ' * 4000}</p></{tag}>"
         assert not is_article_html(page.encode(), T), tag
+
+
+def test_an_open_archive_page_needs_no_section_headings():
+    page = f"<h1>{T}</h1><h2>Promise</h2><p>{'word ' * 3000}</p>".encode()
+    assert not is_article_html(page, T)
+    assert is_article_html(page, T, sections=False)
+
+
+def test_without_section_headings_a_short_or_other_page_still_fails():
+    assert not is_article_html(f"<h1>{T}</h1><p>{'word ' * 100}</p>".encode(), T, sections=False)
+    assert not is_article_html(f"<h1>Another paper</h1><p>{'word ' * 3000}</p>".encode(), T, sections=False)
+    assert not is_article_html(_paywall("This sentence is part of a long abstract. " * 40), T, sections=False)

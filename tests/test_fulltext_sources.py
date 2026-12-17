@@ -27,9 +27,12 @@ class Web:
         return value if isinstance(value, Fetched) else Fetched(url, "", value)
 
 
-def epmc(*links, doi=DOI):
+def epmc(*links, doi=DOI, pmcid=None):
     urls = [{"url": u, "documentStyle": s, "availabilityCode": c} for u, s, c in links]
-    return json.dumps({"resultList": {"result": [{"doi": doi, "fullTextUrlList": {"fullTextUrl": urls}}]}}).encode()
+    result = {"doi": doi, "fullTextUrlList": {"fullTextUrl": urls}}
+    if pmcid:
+        result["pmcid"] = pmcid
+    return json.dumps({"resultList": {"result": [result]}}).encode()
 
 
 def test_both_from_europe_pmc_and_nobody_else_is_asked(monkeypatch):
@@ -97,3 +100,31 @@ def test_arxiv():
 
 def test_nothing_anywhere():
     assert find(DOI, T, get=Web({})) == {}
+
+
+PMC = "https://pmc.ncbi.nlm.nih.gov/articles/PMC123/"
+PERSPECTIVE = f"<h1>{T}</h1><h2>Promise</h2><p>" + "word " * 3000 + "</p>"
+
+
+def test_a_pmc_page_is_tried_when_europe_pmc_names_a_pmcid():
+    web = Web({EPMC: epmc(("https://europepmc.org/x", "html", "OA"), pmcid="PMC123"),
+               "https://europepmc.org/x": b"<html>Verify you are human", PMC: PERSPECTIVE.encode()})
+    assert find(DOI, T, get=web)["html"].url == PMC
+
+
+def test_a_pmc_page_that_is_not_the_article_is_skipped():
+    web = Web({EPMC: epmc(pmcid="PMC123"), PMC: b"<html><h1>Preparing to download</h1>",
+               PUBLISHER: Fetched("https://journal/a", "text/html", ARTICLE)})
+    assert find(DOI, T, get=web)["html"].url == "https://journal/a"
+
+
+def test_no_pmc_page_without_a_pmcid():
+    web = Web({EPMC: epmc(("https://e/p", "pdf", "OA"))})
+    find(DOI, T, get=web)
+    assert not any("pmc.ncbi" in url for url in web.calls)
+
+
+def test_a_pmcid_that_is_not_a_pmcid_is_not_put_into_a_url():
+    web = Web({EPMC: epmc(pmcid="../evil?x=")})
+    find(DOI, T, get=web)
+    assert not any("evil" in url for url in web.calls)

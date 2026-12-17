@@ -16,9 +16,12 @@ log = logging.getLogger(__name__)
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 UNPAYWALL = "https://api.unpaywall.org/v2/"
+PMC = "https://pmc.ncbi.nlm.nih.gov/articles/"
+_PMCID = re.compile(r"^PMC\d+$")
 _ARXIV = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
 
-# A candidate is (kind, url): "pdf" or "html" is a file to check; "page" is read for the PDF it declares.
+# A candidate is (kind, url): "pdf" or "html" is a file to check; "archive" is an open archive's page, taken as
+# the HTML if it is the article; "page" is read for the PDF it declares.
 Candidates = Iterator[tuple[str, str]]
 
 
@@ -29,6 +32,8 @@ def _europe_pmc(doi: str, load) -> Candidates:
     for result in json.loads(answer.data)["resultList"]["result"]:
         if str(result.get("doi", "")).lower() != doi.lower():
             continue
+        if _PMCID.match(str(result.get("pmcid", ""))):      # Europe PMC's own links can be refused; the archive's page is not
+            yield "archive", f"{PMC}{result['pmcid']}/"
         for link in (result.get("fullTextUrlList") or {}).get("fullTextUrl") or []:
             style = link.get("documentStyle")
             if link.get("availabilityCode") in ("OA", "F") and style in ("pdf", "html") and link.get("url"):
@@ -82,6 +87,9 @@ def find(doi: str, title: str, *, get=fetch) -> dict[str, Fetched]:
             if "pdf" not in found and (page := load(url)) is not None:
                 for link in pdf_links(page.data, page.url):
                     offer("pdf", link)
+        elif kind == "archive":
+            if "html" not in found and (file := load(url)) is not None and is_article_html(file.data, title, sections=False):
+                found["html"] = file
         elif kind not in found and (file := load(url)) is not None:
             if is_pdf(file.data) if kind == "pdf" else is_article_html(file.data, title):
                 found[kind] = file

@@ -82,13 +82,16 @@ def is_pdf(data: bytes) -> bool:
     return data.startswith(b"%PDF-")
 
 
-def is_article_html(data: bytes, title: str) -> bool:
-    """True if the page names ``title``, has an article's sections and, without references and lists, an article's length."""
+def is_article_html(data: bytes, title: str, *, sections: bool = True) -> bool:
+    """True if the page names ``title``, has an article's sections and, without references and lists, an article's length.
+
+    ``sections=False`` is for an open archive's page, which is the article whatever its headings (a perspective has none
+    of the usual ones); the title and the length are still checked."""
     wanted = _normal(title)
     if not wanted:
         return False
     page = _parse(data)
-    if not page.has_sections or len(" ".join("".join(page.body_text).split())) < MIN_ARTICLE_CHARS:
+    if (sections and not page.has_sections) or len(" ".join("".join(page.body_text).split())) < MIN_ARTICLE_CHARS:
         return False
     return wanted in _normal(" ".join(page.all_text)) or wanted in _normal(page.citation_title)
 
