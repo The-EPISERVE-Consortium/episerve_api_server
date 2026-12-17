@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 MIN_ARTICLE_CHARS = 8000
-_CHROME = {"script", "style", "nav", "header", "footer"}
+# what does not count as the text of an article; a paywall page has lists of references and boxes too
+_CHROME = {"script", "style", "nav", "header", "footer", "aside", "form", "li"}
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_SECTION = re.compile(r"\b(introduction|methods?|results|discussion)\b")
+_REFERENCES = re.compile(r"^(references|bibliography|literature cited|works cited)$")
 
 
 class _Page(HTMLParser):
@@ -20,9 +25,14 @@ class _Page(HTMLParser):
         self.alternate_pdf: list[str] = []
         self._chrome = 0
         self._code = 0
+        self._heading: list[str] | None = None
+        self._in_references = False
+        self.has_sections = False
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
+        if tag in _HEADINGS:
+            self._heading = []
         if tag in _CHROME:
             self._chrome += 1
             self._code += tag in ("script", "style")
@@ -35,6 +45,13 @@ class _Page(HTMLParser):
             self.alternate_pdf.append(a["href"])
 
     def handle_endtag(self, tag):
+        if tag in _HEADINGS and self._heading is not None:
+            heading = _normal(" ".join(self._heading))
+            self._heading = None
+            if _REFERENCES.match(heading):
+                self._in_references = True      # everything from here on is not the article's text
+            elif _SECTION.search(heading):
+                self.has_sections = True
         if tag in _CHROME and self._chrome:
             self._chrome -= 1
             if tag in ("script", "style") and self._code:
@@ -43,7 +60,9 @@ class _Page(HTMLParser):
     def handle_data(self, data):
         if not self._code:
             self.all_text.append(data)      # an article's title often stands in its <header>
-        if not self._chrome:
+        if self._heading is not None:
+            self._heading.append(data)
+        if not self._chrome and not self._in_references:
             self.body_text.append(data)
 
 
@@ -64,12 +83,12 @@ def is_pdf(data: bytes) -> bool:
 
 
 def is_article_html(data: bytes, title: str) -> bool:
-    """True if the page names ``title`` and has the length of an article, not of an abstract or login page."""
+    """True if the page names ``title``, has an article's sections and, without references and lists, an article's length."""
     wanted = _normal(title)
     if not wanted:
         return False
     page = _parse(data)
-    if len(" ".join("".join(page.body_text).split())) < MIN_ARTICLE_CHARS:
+    if not page.has_sections or len(" ".join("".join(page.body_text).split())) < MIN_ARTICLE_CHARS:
         return False
     return wanted in _normal(" ".join(page.all_text)) or wanted in _normal(page.citation_title)
 

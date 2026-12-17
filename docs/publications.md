@@ -46,8 +46,8 @@ endpoint returns them. They can only be read with direct access to lakeFS. The c
 
 Per format the first acceptable file is taken from: Europe PMC, arXiv, Unpaywall (only when
 `UNPAYWALL_EMAIL` is set), the publisher's page behind doi.org. A copy found through Unpaywall can be another
-version of the paper, such as its preprint. A PDF must have the PDF signature; HTML must name the title and
-have the length of an article; a file may have at most 50 MB; only public addresses are fetched.
+version of the paper, such as its preprint. A PDF must have the PDF signature; HTML must name the title, have an article's sections
+and, without references, the length of an article; a file may have at most 50 MB; only public addresses are fetched.
 
 Downloads run one at a time in the API server process and are not retried. A failure is logged and changes
 nothing about the publication. Deleting the publication removes the files in the same commit; earlier

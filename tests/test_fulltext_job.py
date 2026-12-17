@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 from concurrent.futures import Future
 
 import pytest
@@ -97,3 +98,32 @@ def test_enqueue_never_raises(monkeypatch):
 
 def test_one_job_at_a_time():
     assert job._executor._max_workers == 1
+
+
+# ── shutdown ──────────────────────────────────────────────────────────────────
+
+def test_no_commit_is_started_once_the_server_is_stopping(lake, monkeypatch):
+    monkeypatch.setattr(job, "_stopping", threading.Event())
+
+    def find(doi, title):
+        job._stopping.set()
+        return FOUND
+    monkeypatch.setattr(sources, "find", find)
+    assert run() is None and lake["writes"] == []
+
+
+def test_shutdown_drops_the_queued_jobs(monkeypatch):
+    calls = []
+
+    class Executor:
+        def shutdown(self, wait, cancel_futures):
+            calls.append((wait, cancel_futures))
+    monkeypatch.setattr(job, "_stopping", threading.Event())
+    monkeypatch.setattr(job, "_executor", Executor())
+    job.shutdown()
+    assert job._stopping.is_set() and calls == [(False, True)]
+
+
+def test_the_app_calls_it_when_it_stops():
+    from app.main import app
+    assert job.shutdown in app.router.on_shutdown

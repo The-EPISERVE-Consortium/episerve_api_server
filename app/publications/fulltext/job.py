@@ -6,6 +6,7 @@ The files are not listed in the fdo.json: DOIP does not serve them and the catal
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from app.publications import store
@@ -15,6 +16,17 @@ log = logging.getLogger(__name__)
 
 # one at a time: a file is held in memory while it is checked and uploaded, and the pod has 512 Mi
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fulltext")
+_stopping = threading.Event()
+
+
+def shutdown() -> None:
+    """Called when the server stops: drop the queued jobs and start no new commit.
+
+    A process killed between an upload and its commit leaves uncommitted files, and the store refuses every
+    publication write while there are any.
+    """
+    _stopping.set()
+    _executor.shutdown(wait=False, cancel_futures=True)
 
 
 def run(qid: str, doi: str, title: str, user) -> str | None:
@@ -29,6 +41,9 @@ def run(qid: str, doi: str, title: str, user) -> str | None:
                     **{f"source_{kind}": file.url for kind, file in found.items()}}
         files = {kind: file.data for kind, file in found.items()}
         with _lock:
+            if _stopping.is_set():
+                log.info("%s: the server is stopping; its full text is not stored", qid)
+                return None
             if store.read_raw(qid, store.head()) is None:
                 log.info("%s: deleted while its full text was downloaded; nothing stored", qid)
                 return None

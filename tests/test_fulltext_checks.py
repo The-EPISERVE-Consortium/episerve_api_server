@@ -3,7 +3,7 @@
 from app.publications.fulltext.checks import is_article_html, is_pdf, pdf_links
 
 T = "A SEIR model of influenza"
-body = "<p>" + "word " * 3000 + "</p>"
+body = "<h2>1. Introduction</h2><p>" + "word " * 1500 + "</p><h2>Discussion</h2><p>" + "word " * 1500 + "</p>"
 
 
 def test_is_pdf():
@@ -52,3 +52,29 @@ def test_pdf_links():
 
 def test_a_supplement_link_is_not_the_paper():
     assert pdf_links(b'<a href="supplement.pdf">Supplement</a>', "https://journal.org/a/1") == []
+
+
+def _paywall(abstract):
+    refs = "".join(f"<li><p>Author {i} et al. A long reference title about epidemic modelling and surveillance. "
+                   f"Journal of Things. 2019;{i}:1-12. https://doi.org/10.1/{i}</p></li>" for i in range(80))
+    return (f"<h1>{T}</h1><h2>Abstract</h2><p>{abstract}</p><div><p>Log in via an institution. Buy article PDF.</p></div>"
+            f"<h2>References</h2><ol>{refs}</ol>").encode()
+
+
+def test_a_paywall_page_with_abstract_and_references():
+    assert not is_article_html(_paywall("This sentence is part of a long abstract. " * 40), T)
+
+
+def test_text_after_the_references_heading_does_not_count():
+    page = f"<h1>{T}</h1><h2>Introduction</h2><p>short</p><h2>References</h2><div><p>{'ref ' * 4000}</p></div>"
+    assert not is_article_html(page.encode(), T)
+
+
+def test_a_long_page_without_article_sections():
+    assert not is_article_html(f"<h1>{T}</h1><p>{'word ' * 3000}</p>".encode(), T)
+
+
+def test_list_aside_and_form_text_does_not_count():
+    for tag in ("li", "aside", "form"):
+        page = f"<h1>{T}</h1><h2>Introduction</h2><{tag}><p>{'word ' * 4000}</p></{tag}>"
+        assert not is_article_html(page.encode(), T), tag

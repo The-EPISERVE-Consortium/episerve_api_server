@@ -9,7 +9,7 @@ from app.publications.fulltext.sources import find
 DOI = "10.1234/abc"
 T = "A SEIR model of influenza"
 PDF = b"%PDF-1.7 paper"
-ARTICLE = (f"<h1>{T}</h1><p>" + "word " * 3000 + "</p>").encode()
+ARTICLE = (f"<h1>{T}</h1><h2>Introduction</h2><p>" + "word " * 3000 + "</p>").encode()
 EPMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=DOI%3A%2210.1234%2Fabc%22&format=json&resultType=core'
 UNPAYWALL = "https://api.unpaywall.org/v2/10.1234/abc?email=episerve%40zib.de"
 PUBLISHER = "https://doi.org/10.1234/abc"

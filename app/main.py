@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from nicegui import ui
+from app.publications.fulltext import job as fulltext_job
 from app.routers import auth, datasets, models, model_runs, benchmarks, specs, lineage, pathogen_cards, scenario_cards, publications, logs
 from app import http_guards
 from app.config import settings
@@ -191,6 +192,8 @@ def health():
 require_secret("AUTH_MASTER_SECRET", dev_default="episerve-dev-secret-change-me")
 
 register_pages()
+app.router.on_shutdown.append(fulltext_job.shutdown)
+
 ui.run_with(
     app,
     title="EPISERVE",
