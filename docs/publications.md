@@ -1,8 +1,8 @@
 # Publications
 
 A publication is bibliographic metadata of a paper (title, authors, year, venue, DOI, abstract) with
-**keywords** from a controlled vocabulary, so that publications on a topic can be found. Only
-metadata is stored; there is no PDF. A publication has no status: once it is valid it is in the
+**keywords** from a controlled vocabulary, so that publications on a topic can be found. The catalog
+holds metadata only; a copy of the paper may be kept in lakeFS (see *Full text*). A publication has no status: once it is valid it is in the
 catalog. The format is the spec `publication` of
 [episerve_specs](https://github.com/The-EPISERVE-Consortium/episerve_specs/blob/main/src/episerve_specs/specs/publication/README.md).
 Links to pathogen cards, models and datasets are planned and will only add fields.
@@ -29,6 +29,29 @@ can be added once. Without a DOI the server derives the id from the first author
 first words of the title, unless you give `publication.id`. The sync flow
 `sync-ckan-with-lakefs-publications` copies publications into CKAN (group `type-publication`); it
 runs every hour, and the API server starts it after each change. Each keyword becomes a CKAN tag.
+
+## Full text
+
+After a publication with a DOI is added, the server looks for the paper as PDF and as HTML in the
+background and commits what it finds next to the record:
+
+```text
+pp/qq/rr/<QID>/fulltext/<QID>_fulltext.pdf
+pp/qq/rr/<QID>/fulltext/<QID>_fulltext.html
+```
+
+These files are **not listed in the FDO**: DOIP does not serve them, the catalog does not show them and no
+endpoint returns them. They can only be read with direct access to lakeFS. The commit
+(`operation: fulltext`) names the URL each file came from.
+
+Per format the first acceptable file is taken from: Europe PMC, arXiv, Unpaywall (only when
+`UNPAYWALL_EMAIL` is set), the publisher's page behind doi.org. A copy found through Unpaywall can be another
+version of the paper, such as its preprint. A PDF must have the PDF signature; HTML must name the title and
+have the length of an article; a file may have at most 50 MB; only public addresses are fetched.
+
+Downloads run one at a time in the API server process and are not retried. A failure is logged and changes
+nothing about the publication. Deleting the publication removes the files in the same commit; earlier
+versions stay in the lakeFS history.
 
 ## Keywords
 
@@ -57,7 +80,7 @@ or changes nothing, and accepts `dry_run=true`: the answer then shows the record
 | `PUT /publications/{qid}/keywords` | replaces the keywords (`{"keywords": [...]}`; an empty list removes them) |
 | `GET /publications/{qid}/document` | the record and its metadata record as stored, at the newest version |
 | `PUT /publications/{qid}/document?base=` | replaces the record by an edited copy; `base` is the version it was downloaded at, and a change since then is refused with `409` |
-| `DELETE /publications/{qid}?force=` | removes the publication: both files are deleted in one lakeFS commit (earlier versions stay in the history) and the sync then removes the catalog entry. Refused with `409` while catalog entries cite it (named in the answer), unless `force=true`; `422` when the catalog cannot be asked who cites it, so a delete never goes ahead blind |
+| `DELETE /publications/{qid}?force=` | removes the publication: its record and its full-text files are deleted in one lakeFS commit (earlier versions stay in the history) and the sync then removes the catalog entry. Refused with `409` while catalog entries cite it (named in the answer), unless `force=true`; `422` when the catalog cannot be asked who cites it, so a delete never goes ahead blind |
 | `GET /publications/{qid}/history` | who changed the publication, when and in which version |
 
 The version of a record is set by the server: `0.1.0` for a new one, a patch step for a change of
