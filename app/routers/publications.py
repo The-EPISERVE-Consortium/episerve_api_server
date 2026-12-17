@@ -158,16 +158,14 @@ def _run(call):
 @router.post("", response_model=PublicationChange, status_code=201)
 def create_publication(request: PublicationCreate, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
     """Add a publication from a hand-made record. The QID comes from ``publication.id``; with a DOI the id is the
-    DOI, so a DOI can be added once. Keywords must be ids from ``GET /publications/keywords``. With a DOI the
-    server then looks for the full text in the background and keeps it in lakeFS only."""
+    DOI, so a DOI can be added once. Keywords must be ids from ``GET /publications/keywords``."""
     return _run(lambda: actions.create(user, request.publication, request.keywords, request.license, dry_run=dry_run))
 
 
 @router.post("/import-doi", response_model=PublicationChange, status_code=201)
 def import_publication(request: PublicationImport, dry_run: bool = _DRY_RUN, user: User = Depends(_writer)):
     """Add a publication from its DOI: title, authors, year, venue and abstract come from Crossref. Add keywords
-    now or later with ``PUT /publications/{qid}/keywords``. The server then looks for the full text in the
-    background and keeps it in lakeFS only."""
+    now or later with ``PUT /publications/{qid}/keywords``."""
     return _run(lambda: actions.import_doi(user, request.doi, request.keywords, request.license, dry_run=dry_run))
 
 
