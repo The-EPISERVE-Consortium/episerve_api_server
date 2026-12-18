@@ -27,9 +27,11 @@ when asked (`app/lineage.py`; nothing is stored). Each FDO is one `COMPLETE` eve
 
 | Object | Event | Job |
 |---|---|---|
-| dataset | the download from its primary source | `dataset-downloader/<name>` |
+| dataset | the download from its primary source; `episerve` facet with `code_revision` (the downloader's commit) | `dataset-downloader/<name>` |
 | benchmark data object | its source files at the pinned commit → `input.parquet` / `reference.parquet` | `benchmark/<id>` |
-| model run | the files it read (`prov:used`) → its output files; run facets `nominalTime` and `episerve` (QID, model image, `executed_by`) | `model-runner/<model>` |
+| model run | the files it read (`prov:used`) → its output files; run facets `nominalTime` and `episerve` (QID, model image, `executed_by`, `parameters` as `{name, value, source, unit?}` with `source` = `set` or `default`, `defaults_recorded`, `model_card`) | `model-runner/<model>` |
+
+Records written before parameters or code commits were recorded have no such fields.
 
 From the requested object the links are followed upstream, nearest first: a run on a benchmark
 leads to the benchmark, its source datasets and their external sources. At most 50 FDOs are

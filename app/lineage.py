@@ -170,6 +170,20 @@ def _parents(parsed: list[tuple[dict, str | None]]) -> list[tuple[str, str | Non
     return [(qid, ((entry.get("facets") or {}).get("version") or {}).get("datasetVersion")) for entry, qid in parsed if qid]
 
 
+def _parameters(provenance: dict) -> list[dict]:
+    """A run's recorded parameters as ``{"name", "value", "source", "unit"?}``; empty for older runs."""
+    result = []
+    for entry in provenance.get("episerve:parameters") or []:
+        if not isinstance(entry, dict) or "schema:name" not in entry:
+            continue
+        item = {"name": entry["schema:name"], "value": entry.get("schema:value"),
+                "source": entry.get("episerve:valueSource", "set")}
+        if entry.get("schema:unitText"):
+            item["unit"] = entry["schema:unitText"]
+        result.append(item)
+    return result
+
+
 def event_for(qid: str, fdo: dict, version: str | None = None) -> tuple[dict | None, list[tuple[str, str | None]]]:
     """The event that produced this object, and what it was made from as ``(QID, version read)`` (to follow upstream).
 
@@ -215,6 +229,13 @@ def event_for(qid: str, fdo: dict, version: str | None = None) -> tuple[dict | N
         user = (provenance.get("schema:agent") or {}).get("@id")
         if user:
             extra["executed_by"] = user
+        parameters = _parameters(provenance)
+        if parameters:
+            extra["parameters"] = parameters
+            extra["defaults_recorded"] = bool(provenance.get("episerve:defaultsRecorded"))
+        card = (provenance.get("episerve:modelCard") or {}).get("@id")
+        if card:
+            extra["model_card"] = card
         return (_event(qid, kind, f"model-runner/{model}", "MODEL_RUN", when, [p[0] for p in parsed], outputs,
                        run_facets, extra),
                 _parents(parsed))
@@ -245,6 +266,9 @@ def event_for(qid: str, fdo: dict, version: str | None = None) -> tuple[dict | N
         extra["source_changed_at"] = provenance["source_changed_at"]
     if profile.get("display_name"):
         extra["display_name"] = profile["display_name"]
+    revision = (provenance.get("prov:wasAssociatedWith") or {}).get("schema:softwareVersion")
+    if revision:
+        extra["code_revision"] = revision
     outputs = [_dataset(qid, name, version) for name in _components(fdo)]
     job = f"dataset-downloader/{profile.get('name') or qid}"
     return _event(qid, kind, job, "DOWNLOAD", when, inputs, outputs, extra=extra), []
