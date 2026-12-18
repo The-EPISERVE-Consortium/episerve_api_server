@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
@@ -18,6 +19,8 @@ QID = re.compile(r'Q[0-9]{1,30}')
 COMMIT = re.compile(r'[0-9a-f]{64}')
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+# A build holds whole input files and their decoded tables in memory: one at a time in this process.
+_build_slot = threading.BoundedSemaphore(1)
 
 
 class PreviewError(ValueError):
@@ -265,6 +268,20 @@ def _build(qid: str, commit: str, sources: list[dict], config: dict) -> dict:
             'cacheable': complete}
 
 
+def _build_in_slot(qid: str, commit: str, sources: list[dict], config: dict) -> dict:
+    """Run :func:`_build` unless another preview is being built; cache hits never come here.
+
+    Raises:
+        cache.PreviewBusy: The slot is taken; the caller may retry shortly.
+    """
+    if not _build_slot.acquire(blocking=False):
+        raise cache.PreviewBusy('Another preview is being prepared. Please retry shortly.')
+    try:
+        return _build(qid, commit, sources, config)
+    finally:
+        _build_slot.release()
+
+
 def public_run(qid: str, version: str | None = None) -> tuple[dict, str]:
     """Check that a model run is public and resolve the artifact version to read.
 
@@ -339,5 +356,5 @@ def preview(qid: str, version: str | None = None) -> dict:
         sources.append(source)
     # Never serve an earlier cached input after its public metadata disappeared.
     if not all(source['available'] for source in sources):
-        return {**_build(qid, commit, sources, config), 'cached': False}
-    return cache.get_or_create(qid, commit, lambda: _build(qid, commit, sources, config))
+        return {**_build_in_slot(qid, commit, sources, config), 'cached': False}
+    return cache.get_or_create(qid, commit, lambda: _build_in_slot(qid, commit, sources, config))

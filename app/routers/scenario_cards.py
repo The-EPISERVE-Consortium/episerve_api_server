@@ -10,6 +10,7 @@ card in the lakeFS repository ``scenario-cards``, validates it (the same checks)
 import hashlib
 import json
 import logging
+import threading
 from collections import OrderedDict
 from typing import Literal
 
@@ -289,6 +290,7 @@ def get_scenario_pdf(qid: str = Path(pattern="^[Qq][0-9]+$", description="the ca
 PREVIEW_WIDTH = 600
 _previews: "OrderedDict[tuple[str, str], bytes]" = OrderedDict()     # (qid, commit) -> PNG; a commit never changes
 _PREVIEWS_KEPT = 64
+_pdfium_lock = threading.Lock()     # PDFium is not thread-safe, and requests run in parallel threads
 
 
 def render_first_page(pdf: bytes, width: int = PREVIEW_WIDTH) -> bytes:
@@ -298,12 +300,16 @@ def render_first_page(pdf: bytes, width: int = PREVIEW_WIDTH) -> bytes:
     import pypdfium2
 
     try:
-        document = pypdfium2.PdfDocument(pdf)
-        try:
-            page = document[0]
-            image = page.render(scale=width / page.get_width()).to_pil().convert("RGB")
-        finally:
-            document.close()
+        with _pdfium_lock:
+            document = pypdfium2.PdfDocument(pdf)
+            try:
+                page = document[0]
+                bitmap = page.render(scale=width / page.get_width())
+                image = bitmap.to_pil().convert("RGB")     # a copy, so the bitmap can go
+                bitmap.close()
+                page.close()
+            finally:
+                document.close()
     except Exception as e:     # a damaged or unsupported PDF
         raise ValueError(str(e)) from e
     out = io.BytesIO()

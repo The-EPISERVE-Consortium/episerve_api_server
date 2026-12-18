@@ -402,3 +402,16 @@ def test_predictions_with_row_positions_get_dates_and_observed_values(world):
     assert result['inputs'][0]['reference']['series'][0]['points'] == [
         {'x': '2026-01-03', 'value': 12.}, {'x': '2026-01-04', 'value': 16.}]
     assert world['downloads'].count(SOURCE) == 1
+
+
+def test_only_one_preview_is_built_at_a_time(world):
+    """Refuse a second build while the slot is taken, and free the slot afterwards."""
+    assert service._build_slot.acquire(blocking=False)
+    try:
+        with pytest.raises(cache.PreviewBusy):
+            service.preview('Q1')
+    finally:
+        service._build_slot.release()
+    assert service.preview('Q1')['cached'] is False
+    assert service._build_slot.acquire(blocking=False)
+    service._build_slot.release()

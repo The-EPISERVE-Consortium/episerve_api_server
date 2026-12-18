@@ -323,3 +323,33 @@ def test_without_the_pinned_card_the_records_are_invalid(catalog, card):
     body = client.get(f"/scenario-cards/{QID}/model-parameters/seir").json()
     assert body["complete"] is False
     assert [p["status"] for p in body["parameters"]] == ["invalid", "invalid", "ready_manual"]
+
+
+def test_pdfs_are_rendered_one_at_a_time(monkeypatch):
+    """PDFium is not thread-safe: a second render waits for the first."""
+    import threading
+    import time
+
+    import pypdfium2
+
+    active, most = [], []
+
+    def document(_):
+        active.append(1)
+        most.append(len(active))
+        time.sleep(0.05)
+        active.pop()
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(pypdfium2, "PdfDocument", document)
+
+    def render():
+        with pytest.raises(ValueError):
+            router.render_first_page(b"%PDF-")
+
+    threads = [threading.Thread(target=render) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert max(most) == 1

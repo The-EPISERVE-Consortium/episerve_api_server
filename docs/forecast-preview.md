@@ -56,6 +56,10 @@ Only opening the CKAN tab requests it. A cache miss acquires a MariaDB GET_LOCK,
 rechecks the cache, then builds and stores the result. Other processes receive a
 retryable HTTP 503 while it is being generated. Locks release even after failures.
 
+A server process builds one preview at a time, because a build holds the input files in
+memory. A cache miss for any other preview gets the same retryable 503 until it is done;
+cached previews are served as usual.
+
 ## Access and limits
 
 The endpoint only exposes public runs and inputs. Current access is checked on
