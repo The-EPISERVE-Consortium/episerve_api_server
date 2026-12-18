@@ -60,6 +60,11 @@ A server process builds one preview at a time, because a build holds the input f
 memory. A cache miss for any other preview gets the same retryable 503 until it is done;
 cached previews are served as usual.
 
+## Runs without input files
+
+A simulation that reads no data has an empty input list. Its preview shows the
+recorded predictions alone.
+
 ## Access and limits
 
 The endpoint only exposes public runs and inputs. Current access is checked on

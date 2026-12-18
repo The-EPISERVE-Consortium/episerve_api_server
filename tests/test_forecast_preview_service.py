@@ -415,3 +415,12 @@ def test_only_one_preview_is_built_at_a_time(world):
     assert service.preview('Q1')['cached'] is False
     assert service._build_slot.acquire(blocking=False)
     service._build_slot.release()
+
+
+def test_a_simulation_without_inputs_shows_its_predictions(world):
+    """A model that reads no data has an empty input list; its output is still previewed."""
+    world['workflow'] = {'input_data_files': [], 'data_transformation_sql': None}
+    world['predictions'] = b'day\tI\tI_q10\tI_q90\n0\t10\t10\t10\n1\t12\t11\t14\n'
+    result = service.preview('Q1')
+    assert result['inputs'] == [] and result['cacheable']
+    assert [series['column'] for series in result['predictions']] == ['I']

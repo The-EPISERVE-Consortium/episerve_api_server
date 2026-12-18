@@ -343,7 +343,7 @@ def preview(qid: str, version: str | None = None) -> dict:
         raise PreviewError('The saved run configuration is invalid.')
     files = workflow.get('input_data_files')
     queries = workflow.get('data_transformation_sql') or []
-    if (not isinstance(files, list) or not 1 <= len(files) <= 4 or not isinstance(queries, list)
+    if (not isinstance(files, list) or len(files) > 4 or not isinstance(queries, list)
             or len(queries) not in (0, len(files))):
         raise PreviewError('The saved input list cannot be previewed.')
     sources = []
