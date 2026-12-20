@@ -515,7 +515,6 @@ class ModelRunResponse(BaseModel):
 
 class ModelRunDryRunResponse(BaseModel):
     dry_run: bool = True
-    valid: bool = True
     config_checked: bool
     warnings: list[str]
 

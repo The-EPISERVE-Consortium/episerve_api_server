@@ -19,8 +19,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/model-runs", tags=["model-runs"])
 
 
-@router.post("", response_model=ModelRunResponse | ModelRunDryRunResponse, status_code=202)
-def start_model_run(request: ModelRunRequest, dry_run: bool = Query(False, description="validate without scheduling a run"),
+@router.post("", response_model=ModelRunResponse | ModelRunDryRunResponse, status_code=202,
+             responses={200: {"model": ModelRunDryRunResponse, "description": "Dry run; no job scheduled"}})
+def start_model_run(request: ModelRunRequest, response: Response,
+                    dry_run: bool = Query(False, description="validate without scheduling a run"),
                     user: User = Depends(require_right("runs"))):
     """Schedule a model run, preserving any requested immutable image identity.
 
@@ -42,6 +44,7 @@ def start_model_run(request: ModelRunRequest, dry_run: bool = Query(False, descr
     if problems:
         raise HTTPException(status_code=422, detail="Invalid model config: " + "; ".join(problems))
     if dry_run:
+        response.status_code = 200
         warnings = ["No run was started. Input availability, data compatibility, model image and execution were not checked."]
         if params is None:
             warnings.append("Model parameters were not checked: the model is unknown, has no parameter schema, "

@@ -93,9 +93,9 @@ def test_valid_run_is_triggered(monkeypatch, triggered):
 def test_dry_run_checks_config_without_triggering(monkeypatch, triggered):
     monkeypatch.setattr(router.ckan_client, "list_models", lambda: [MODEL])
     response = client.post("/model-runs?dry_run=true", json=BODY, headers=AUTH)
-    assert response.status_code == 202
+    assert response.status_code == 200
     result = response.json()
-    assert result["dry_run"] is True and result["valid"] is True and result["config_checked"] is True
+    assert result["dry_run"] is True and result["config_checked"] is True and "valid" not in result
     assert triggered == []
 
 

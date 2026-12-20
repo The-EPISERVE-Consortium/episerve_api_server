@@ -28,7 +28,7 @@ same check without starting anything. It answers `valid`, `problems` (the messag
 
 `POST /model-runs?dry_run=true` uses the same request validation, run-permission check and
 model-config validation as a submission, but returns before scheduling a flow. Its response has
-`dry_run`, `valid`, `config_checked` and `warnings`. A successful check does not verify input
+`dry_run`, `config_checked` and `warnings` and uses HTTP 200. A successful check does not verify input
 availability or compatibility, the model image, or execution. As with a normal submission,
 parameters are not checked against the current card when a model digest is supplied.
 
