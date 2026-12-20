@@ -90,6 +90,30 @@ def test_valid_run_is_triggered(monkeypatch, triggered):
     assert triggered[0]["executed_by"] == "episerve_user_1"      # the pseudonym of the logged-in user, nothing else
 
 
+def test_dry_run_checks_config_without_triggering(monkeypatch, triggered):
+    monkeypatch.setattr(router.ckan_client, "list_models", lambda: [MODEL])
+    response = client.post("/model-runs?dry_run=true", json=BODY, headers=AUTH)
+    assert response.status_code == 202
+    result = response.json()
+    assert result["dry_run"] is True and result["valid"] is True and result["config_checked"] is True
+    assert triggered == []
+
+
+def test_dry_run_rejects_bad_config_and_requires_permission(monkeypatch, triggered):
+    monkeypatch.setattr(router.ckan_client, "list_models", lambda: [MODEL])
+    bad = client.post("/model-runs?dry_run=true", json={**BODY, "config": {}}, headers=AUTH)
+    assert bad.status_code == 422 and "history_length" in bad.json()["detail"]
+    assert client.post("/model-runs?dry_run=true", json=BODY).status_code == 401
+    assert triggered == []
+
+
+def test_dry_run_reports_when_no_model_schema_was_checked(monkeypatch, triggered):
+    monkeypatch.setattr(router.ckan_client, "list_models", lambda: [])
+    result = client.post("/model-runs?dry_run=true", json=BODY, headers=AUTH).json()
+    assert result["config_checked"] is False and result["warnings"]
+    assert triggered == []
+
+
 def test_unknown_model_is_not_blocked(monkeypatch, triggered):
     monkeypatch.setattr(router.ckan_client, "list_models", lambda: [])
     body = {**BODY, "config": {}}

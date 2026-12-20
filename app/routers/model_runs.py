@@ -1,7 +1,7 @@
 import logging
 import json
 from episerve_specs import InvalidParameterSchema
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from app import users
 from app.clients.ckan import CACHE_SECONDS, CATALOG_CACHE_CONTROL
 from app.http_cache import cached_json
@@ -12,15 +12,16 @@ from app.clients import prefect as prefect_client
 from app.clients import doip as doip_client
 from app.model_snapshot import run_model_snapshot
 from app.model_config import config_problems, model_params
-from app.schemas import ModelRunRequest, ModelRunResponse, ModelRunStatus
+from app.schemas import ModelRunRequest, ModelRunResponse, ModelRunDryRunResponse, ModelRunStatus
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/model-runs", tags=["model-runs"])
 
 
-@router.post("", response_model=ModelRunResponse, status_code=202)
-def start_model_run(request: ModelRunRequest, user: User = Depends(require_right("runs"))):
+@router.post("", response_model=ModelRunResponse | ModelRunDryRunResponse, status_code=202)
+def start_model_run(request: ModelRunRequest, dry_run: bool = Query(False, description="validate without scheduling a run"),
+                    user: User = Depends(require_right("runs"))):
     """Schedule a model run, preserving any requested immutable image identity.
 
     Args:
@@ -40,6 +41,12 @@ def start_model_run(request: ModelRunRequest, user: User = Depends(require_right
         raise HTTPException(status_code=502, detail=f"Invalid parameter schema for model '{request.model_image}': {exc}") from exc
     if problems:
         raise HTTPException(status_code=422, detail="Invalid model config: " + "; ".join(problems))
+    if dry_run:
+        warnings = ["No run was started. Input availability, data compatibility, model image and execution were not checked."]
+        if params is None:
+            warnings.append("Model parameters were not checked: the model is unknown, has no parameter schema, "
+                            "or an image digest was supplied.")
+        return ModelRunDryRunResponse(config_checked=params is not None, warnings=warnings)
     try:
         result = prefect_client.trigger_model_run(
             input_data_files=request.input_data_files,

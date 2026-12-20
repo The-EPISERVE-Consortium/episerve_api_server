@@ -513,6 +513,13 @@ class ModelRunResponse(BaseModel):
     status: str
 
 
+class ModelRunDryRunResponse(BaseModel):
+    dry_run: bool = True
+    valid: bool = True
+    config_checked: bool
+    warnings: list[str]
+
+
 class ModelRunStatus(BaseModel):
     model_image: str = ""
     model_digest: str | None = None
